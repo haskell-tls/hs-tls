@@ -5,8 +5,9 @@
 --   For TLS 1.3 0-RTT, a ticket is accepted at most once while a replay
 --   of its ClientHello could still be fresh.
 --
---   A dedicated thread is running repeatedly to replece
---   secret keys. So, energy saving is not achieved.
+--   The secret keys are replaced by crypto-token every 'secretKeyInterval'.
+--   The tickets used for 0-RTT are pruned on each use, and by a timer of
+--   the RTS while any remains.
 module Network.TLS.SessionTicket (
     newSessionTicketManager,
     newSessionTicketManager',
@@ -17,12 +18,13 @@ module Network.TLS.SessionTicket (
 ) where
 
 import qualified Crypto.Token as CT
-import Data.IORef
 import Data.Int (Int64)
 import qualified Data.OrdPSQ as Q
 import Network.TLS
 import Network.TLS.Internal
 import System.Clock
+
+import Network.TLS.SessionManager.Expiring
 
 -- | Configuration for session tickets.
 data Config = Config
@@ -46,7 +48,7 @@ defaultConfig =
 -- | Creating a session ticket manager.
 newSessionTicketManager :: Config -> IO SessionManager
 newSessionTicketManager Config{..} =
-    sessionTicketManager <$> CT.spawnTokenManager conf <*> newIORef Q.empty
+    sessionTicketManager <$> CT.spawnTokenManager conf <*> newUsed
   where
     conf =
         CT.defaultConfig
@@ -58,7 +60,7 @@ newSessionTicketManager Config{..} =
 newSessionTicketManager' :: Config -> IO (SessionManager, IO ())
 newSessionTicketManager' Config{..} = do
     tokenmgr <- CT.spawnTokenManager conf
-    used <- newIORef Q.empty
+    used <- newUsed
     return (sessionTicketManager tokenmgr used, CT.killTokenManager tokenmgr)
   where
     conf =
@@ -70,7 +72,11 @@ newSessionTicketManager' Config{..} = do
 
 -- | Tickets used for 0-RTT, with when they may be forgotten in
 -- milliseconds of the wall clock.
-type Used = IORef (Q.OrdPSQ Ticket Int64 ())
+type Used = Expiring Ticket ()
+
+-- | Pruned by the timer at most every 10 seconds.
+newUsed :: IO Used
+newUsed = newExpiring milliseconds 1000 10000
 
 sessionTicketManager :: CT.TokenManager -> Used -> SessionManager
 sessionTicketManager ctmgr used =
@@ -101,17 +107,15 @@ resumeOnlyOnce ctmgr used ticket = do
     case msd of
         Nothing -> return Nothing
         Just sd -> do
-            now <- milliseconds
             -- Capped at 10 seconds as in the server, before it can wrap
             -- around as an Int64.
             let rtt = maybe 0 (fromIntegral . min 10000) $ sessionTicketInfo sd >>= estimatedRTT
                 -- 'max 2000 rtt' as in the server, and a second of margin
-                forget = now + 2 * max 2000 rtt + 1000
-            first <- atomicModifyIORef' used $ \q ->
-                let q' = snd $ Q.atMostView now q
-                 in case Q.lookup ticket q' of
-                        Just _ -> (q', False)
-                        Nothing -> (Q.insert ticket forget () q', True)
+                forget now = now + 2 * max 2000 rtt + 1000
+            first <- modifyExpiring used $ \now q ->
+                case Q.lookup ticket q of
+                    Just _ -> (q, False)
+                    Nothing -> (Q.insert ticket (forget now) () q, True)
             return $ if first then Just sd else Nothing
 
 -- The wall clock, as the server checks freshness with it.  If it goes

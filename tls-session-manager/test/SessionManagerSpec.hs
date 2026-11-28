@@ -3,20 +3,14 @@
 module SessionManagerSpec where
 
 import Control.Concurrent (threadDelay)
-import Data.IORef
+import Data.Int (Int64)
 import Data.Maybe (isJust, isNothing)
 import qualified Data.OrdPSQ as Q
+import GHC.Clock (getMonotonicTimeNSec)
 import Network.TLS
 import Network.TLS.Internal (Second, TLS13TicketInfo (..))
 import Network.TLS.SessionManager
-import Network.TLS.SessionManager.Internal (
-    Availability (..),
-    DB (..),
-    Item (..),
-    clean,
-    cons,
-    toValue,
- )
+import Network.TLS.SessionManager.Expiring
 import Network.TLS.SessionTicket (newSessionTicketManager')
 import qualified Network.TLS.SessionTicket as SessionTicket
 import Test.Hspec
@@ -31,7 +25,7 @@ spec = do
             threadDelay 2000000
             sessionResume mgr "short" >>= (`shouldSatisfy` isNothing)
             sessionResume mgr "none" >>= (`shouldSatisfy` isJust)
-        it "does not resume an expired session before it is pruned" $ do
+        it "does not resume an expired session" $ do
             mgr <- newSessionManager defaultConfig{ticketLifetime = 1}
             _ <- sessionEstablish mgr "expired" $ sessionData Nothing
             threadDelay 2000000
@@ -76,25 +70,41 @@ spec = do
             threadDelay 5100000
             sessionResumeOnlyOnce mgr ticket >>= (`shouldSatisfy` isNothing)
             kill
-    -- While the reaper prunes, the sessions are taken away and an empty
-    -- workload is left in their place; the pruned ones are merged back.
-    describe "pruning" $ do
-        it "keeps a deletion made while pruning" $ do
-            v <- value
-            merge <- clean 2 $ foldr (cons 2) (DB Q.empty []) [Add "a" far v, Add "b" far v]
-            let DB q _ = merge $ cons 2 (Del "a") (DB Q.empty [])
-            Q.member "a" q `shouldBe` False
-            Q.member "b" q `shouldBe` True
-        it "keeps the size limit when merging" $ do
-            v <- value
-            merge <- clean 2 $ foldr (cons 2) (DB Q.empty []) [Add "a" far v, Add "b" far v]
-            let DB q _ = merge $ cons 2 (Add "c" far v) (DB Q.empty [])
-            Q.size q `shouldBe` 2
+    describe "Expiring" $ do
+        it "prunes by the timer without access, and stops the timer" $ do
+            e <- newMillis
+            insert e "a" 200
+            insert e "b" 400
+            expiringArmed e `shouldReturn` True
+            threadDelay 300000
+            expiringSize e `shouldReturn` 1
+            threadDelay 300000
+            expiringSize e `shouldReturn` 0
+            expiringArmed e `shouldReturn` False
+        it "arms the timer again after it has stopped" $ do
+            e <- newMillis
+            insert e "a" 100
+            threadDelay 300000
+            expiringArmed e `shouldReturn` False
+            insert e "b" 100
+            expiringArmed e `shouldReturn` True
+            threadDelay 300000
+            expiringSize e `shouldReturn` 0
+            expiringArmed e `shouldReturn` False
+        it "prunes expired entries on access" $ do
+            -- the timer waits 10 seconds at least
+            e <- newExpiring millis 1000 10000 :: IO (Expiring String ())
+            insert e "a" 100
+            threadDelay 200000
+            insert e "b" 1000
+            expiringSize e `shouldReturn` 1
   where
-    far = maxBound `div` 2
-    value = do
-        ref <- newIORef Fresh
-        return (toValue (sessionData Nothing), ref)
+    millis :: IO Int64
+    millis = fromIntegral . (`div` 1000000) <$> getMonotonicTimeNSec
+    -- pruned by the timer at most every 100 milliseconds
+    newMillis :: IO (Expiring String ())
+    newMillis = newExpiring millis 1000 100
+    insert e k ms = modifyExpiring e $ \now q -> (Q.insert k (now + ms) () q, ())
 
 -- | Session data with a TLS 1.3 ticket of the given lifetime, if any.  Only
 -- fields that tls 2.4 has too are set.
