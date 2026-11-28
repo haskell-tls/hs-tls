@@ -4,6 +4,8 @@
 
 * Drop serialise: encode SessionData with tls's own format.
   [#673](https://github.com/haskell-tls/hs-tls/pull/673)
+* tls-session-manager: prune on access and by an RTS timer
+  [#685](https://github.com/haskell-tls/hs-tls/pull/685)
 
 ## 0.1.4
 
