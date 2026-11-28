@@ -7,7 +7,7 @@ maintainer:         kazu@iij.ad.jp
 author:             Kazu Yamamoto
 synopsis:           In-memory TLS session DB and session ticket
 description:
-    TLS session manager with limitation, automatic pruning, energy saving and replay resistance and session ticket manager
+    TLS session manager with limitation, automatic pruning without a thread of its own, and replay resistance, and session ticket manager
 
 category:           Web
 build-type:         Simple
@@ -15,6 +15,7 @@ extra-source-files: ChangeLog.md
 
 library
     exposed-modules:  Network.TLS.SessionManager
+                      Network.TLS.SessionManager.Expiring
                       Network.TLS.SessionManager.Internal
                       Network.TLS.SessionTicket
     other-modules:    Network.TLS.Imports
@@ -22,7 +23,6 @@ library
     ghc-options:      -Wall
     build-depends:
         base >=4.7 && <5,
-        auto-update >= 0.2.2 && < 0.3,
         bytestring >= 0.10 && < 0.13,
         clock >= 0.8 && < 0.9,
         crypto-token >= 0.2.0 && < 0.3,
