@@ -89,7 +89,8 @@ sessionTicketManager ctmgr used =
         }
 
 establish :: CT.TokenManager -> SessionID -> SessionData -> IO (Maybe Ticket)
-establish ctmgr _ sd = Just <$> CT.encryptToken ctmgr (encodeSessionData sd)
+-- No ticket for session data too long to encode.
+establish ctmgr _ sd = traverse (CT.encryptToken ctmgr) (encodeSessionData sd)
 
 resume :: CT.TokenManager -> Ticket -> IO (Maybe SessionData)
 resume ctmgr ticket

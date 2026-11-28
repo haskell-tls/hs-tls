@@ -51,11 +51,31 @@ noSessionManager =
 -- | Encode 'SessionData', e.g. to store it or to put it in a 'Ticket'.
 -- The format starts with its own version and does not depend on the
 -- Haskell types, so 'decodeSessionData' of a later release reads it or
--- returns 'Nothing'.
+-- returns 'Nothing'.  'Nothing' if a field is too long for the format:
+-- the SNI, the secret or the ALPN over 65535 bytes, or the client
+-- certificate or the application data over 4294967295 bytes.
 --
 -- @since 2.7.0
-encodeSessionData :: SessionData -> ByteString
-encodeSessionData sd = runPut $ do
+encodeSessionData :: SessionData -> Maybe ByteString
+encodeSessionData sd
+    | fits = Just $ encode sd
+    | otherwise = Nothing
+  where
+    within :: Word64 -> ByteString -> Bool
+    within n b = fromIntegral (B.length b) <= n
+    fits =
+        all (within 0xffff) (BC.pack <$> sessionClientSNI sd)
+            && within 0xffff (sessionSecret sd)
+            && all (within 0xffff) (sessionALPN sd)
+            && within 0xff (flagsBytes sd)
+            && all (within 0xffffffff) (sessionClientCertificate sd)
+            && all (within 0xffffffff) (sessionAppData sd)
+
+flagsBytes :: SessionData -> ByteString
+flagsBytes = B.pack . map flagToWord8 . sessionFlags
+
+encode :: SessionData -> ByteString
+encode sd = runPut $ do
     putWord8 formatVersion
     let Version ver = sessionVersion sd
     putWord16 ver
@@ -67,7 +87,7 @@ encodeSessionData sd = runPut $ do
     putMaybe putTicketInfo $ sessionTicketInfo sd
     putMaybe putOpaque16 $ sessionALPN sd
     putWord32 $ sessionMaxEarlyDataSize sd
-    putOpaque8 $ B.pack $ map flagToWord8 $ sessionFlags sd
+    putOpaque8 $ flagsBytes sd
     putMaybe putOpaque32 $ sessionClientCertificate sd
     putMaybe putOpaque32 $ sessionAppData sd
   where
