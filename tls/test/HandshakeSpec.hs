@@ -206,6 +206,7 @@ spec = do
             handshake_alpn_rejects_unoffered_client_selection
         prop "can handle SNI" handshake_sni
         it "sends no SNI for an empty server name" handshake_sni_empty
+        it "refuses a non-ASCII host name on the client" handshake_sni_non_ascii
         it "rejects multiple host_names in SNI" $
             handshake_sni_illegal ["example.com", "example.org"]
         it "rejects a host_name with a control character in SNI" $
@@ -2168,6 +2169,22 @@ handshake_sni_empty = do
         handshake ctx
         msni <- getClientSNI ctx
         msni `shouldBe` Nothing
+
+-- RFC 6066 Section 3: HostName is ASCII, so the client refuses a U-label
+-- before sending anything rather than truncating it ('\x161' to 'a').
+handshake_sni_non_ascii :: IO ()
+handshake_sni_non_ascii = do
+    CSP12 (clientParam, serverParam) <- generate arbitrary
+    let clientParam' =
+            clientParam
+                { clientServerIdentification = ("ex\x161mple.com", "")
+                , clientUseServerNameIndication = True
+                }
+    -- truncated, it would wait for a server which never answers
+    r <- timeout 10000000 $
+        withPairContext (clientParam', serverParam) $ \(cctx, _) ->
+            handshake cctx `shouldThrow` anyTLSException
+    r `shouldSatisfy` isJust
 
 -- RFC 6066 Section 3: the server_name_list MUST NOT contain more than one
 -- name of the same name_type, and HostName is an ASCII DNS host name.  The
