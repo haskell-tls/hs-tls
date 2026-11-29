@@ -24,6 +24,8 @@
   [#684](https://github.com/haskell-tls/hs-tls/pull/684)
 * encodeSessionData returns Maybe.
   [#687](https://github.com/haskell-tls/hs-tls/pull/687)
+* Client: refuse a non-ASCII host name in SNI.
+  [#688](https://github.com/haskell-tls/hs-tls/pull/688)
 
 ## Version 2.6.4
 
