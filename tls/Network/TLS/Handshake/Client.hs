@@ -40,6 +40,11 @@ handshakeClientWith _ _ _ =
 -- values intertwined with response from the server.
 handshakeClient :: ClientParams -> Context -> IO ()
 handshakeClient cparams ctx = do
+    -- RFC 6066 Section 3: HostName is ASCII.  Refused rather than truncated
+    -- in server_name.
+    when (clientUseServerNameIndication cparams && any (> '\x7f') host) $
+        throwCore $
+            Error_Misc "non-ASCII host name: give an IDN in A-labels (Punycode)"
     grps <- case clientSessions cparams of
         [] ->
             return $
@@ -66,6 +71,7 @@ handshakeClient cparams ctx = do
                 | otherwise -> throwCore $ Error_Misc "groupsSupported is incorrect"
     handshake cparams ctx grps Nothing
   where
+    host = fst $ clientServerIdentification cparams
     groupsSupported = supportedGroups (ctxSupported ctx)
     -- RFC 9846 Section 4.3.8: key shares follow "supported_groups" in its
     -- order, whatever the hook returns.

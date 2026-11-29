@@ -134,6 +134,11 @@ data ClientParams = ClientParams
     -- associate the remote side with the given certificate during a
     -- handshake.
     --
+    -- An internationalized domain name must be given in its IDNA A-label
+    -- (Punycode) form, e.g. @\"xn--mnchen-3ya.de\"@, not @\"münchen.de\"@.
+    -- With 'clientUseServerNameIndication', a non-ASCII host name makes
+    -- the handshake fail (RFC 6066 Section 3).
+    --
     -- The extra blob is useful to differentiate services running on
     -- the same host, but that might have different certificates
     -- given. It's only used as part of the X509 validation
