@@ -28,7 +28,7 @@ import Data.IORef
 import Data.List
 import Data.Maybe
 import Data.Word (Word16, Word64, Word8)
-import Data.X509 (ExtKeyUsageFlag (..), ExtKeyUsagePurpose (..))
+import Data.X509 (ExtKeyUsageFlag (..))
 import Data.X509.Validation (FailedReason (..))
 import Network.TLS
 import Network.TLS.Extra.Cipher
@@ -1460,8 +1460,8 @@ handshake12_unimplemented_sigalg = do
                 ([TLS12], [TLS12])
                 ([cipher], [cipher])
     creds <- generate arbitraryCredentialsOfEachType
-    let cred = head [c | c@(_, PrivKeyEC _) <- creds]
-        clientParam' =
+    cred : _ <- return [c | c@(_, PrivKeyEC _) <- creds]
+    let clientParam' =
             clientParam
                 { clientSupported =
                     sha224{supportedCiphers = [cipher], supportedVersions = [TLS12]}
@@ -1764,8 +1764,8 @@ handshake13_client_cert_verify_malformed_ecdsa corrupt = do
                 ([TLS13], [TLS13])
                 ([cipher], [cipher])
     creds <- generate arbitraryCredentialsOfEachType
-    let cred = head [c | c@(_, PrivKeyEC _) <- creds]
-        clientParam' =
+    cred : _ <- return [c | c@(_, PrivKeyEC _) <- creds]
+    let clientParam' =
             clientParam
                 { clientHooks =
                     (clientHooks clientParam)
@@ -2591,8 +2591,8 @@ handshake13_mldsa_wrong_scheme :: IO ()
 handshake13_mldsa_wrong_scheme = do
     CSP13 (cli, srv) <- generate arbitrary
     creds <- generate arbitraryCredentialsOfEachMLDSA
-    let cred = head creds -- ML-DSA-44
-        cliSupported =
+    cred : _ <- return creds -- ML-DSA-44
+    let cliSupported =
             (clientSupported cli)
                 { supportedCiphers = [cipher13_AES_128_GCM_SHA256]
                 , supportedGroups = [X25519]
@@ -3709,11 +3709,11 @@ post_handshake_auth_async_finished = do
         sendData ctx "response 1"
         received <- newEmptyMVar
         _ <- forkIO $ recvData ctx >>= putMVar received
-        takeMVar cvSeen
+        _ <- takeMVar cvSeen
         threadDelay 100000 -- for CertificateVerify to be processed
         check False `shouldReturn` PHAPending
         getClientCertificateChain ctx `shouldReturn` Nothing
-        join $ takeMVar held
+        _ <- join $ takeMVar held
         check True `shouldReturn` PHAAccepted (fst cred)
         getClientCertificateChain ctx `shouldReturn` Just (fst cred)
         sendData ctx "response 2"
@@ -4545,8 +4545,8 @@ refusedWith ad = refusedFor ad ""
 
 -- Refused with the alert, for a reason containing the string.
 refusedFor :: AlertDescription -> String -> TLSException -> Bool
-refusedFor ad needle (HandshakeFailed (Error_Protocol reason ad')) =
-    ad == ad' && needle `isInfixOf` reason
+refusedFor ad needle (HandshakeFailed (Error_Protocol msg ad')) =
+    ad == ad' && needle `isInfixOf` msg
 refusedFor _ _ _ = False
 
 unhexBytes :: String -> B.ByteString
@@ -4574,11 +4574,11 @@ fixGroupsX25519 (cli, srv) =
 -- RFC 9846 Section 5.1: handshake records are never empty.  The client's
 -- ClientHello record gets an empty one before it or in the middle of it.
 handshake_empty_handshake_record :: Bool -> IO ()
-handshake_empty_handshake_record before = do
+handshake_empty_handshake_record first = do
     (clientParam, serverParam) <- generate arbitrary
     ref <- newIORef False
     let split body
-            | before = ["", body]
+            | first = ["", body]
             | otherwise = [B.take 10 body, "", B.drop 10 body]
     r <- timeout 10000000 $
         withPairContextWith (splitFirstRecord ref split, id) (clientParam, serverParam) $

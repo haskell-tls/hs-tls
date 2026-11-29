@@ -149,7 +149,7 @@ deriveSecret alg secret label =
 expandLabel
     :: H.HashAlgorithm a
     => a -> B.ByteString -> B.ByteString -> B.ByteString -> Int -> B.ByteString
-expandLabel alg secret label context len = HKDF.expand (prk alg) hkdfLabel len
+expandLabel alg secret label ctxt len = HKDF.expand (prk alg) hkdfLabel len
   where
     prk :: H.HashAlgorithm h => h -> HKDF.PRK h
     prk _ = HKDF.extractSkip secret
@@ -157,7 +157,7 @@ expandLabel alg secret label context len = HKDF.expand (prk alg) hkdfLabel len
         B.concat
             [ B.pack [fromIntegral (len `div` 256), fromIntegral (len `mod` 256)]
             , opaque ("tls13 " <> label)
-            , opaque context
+            , opaque ctxt
             ]
     opaque bs = B.cons (fromIntegral (B.length bs)) bs
 
