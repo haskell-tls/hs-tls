@@ -8,8 +8,13 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Lazy as BL
 import Data.Either (isLeft)
 import Data.Int (Int64)
+import Data.Maybe (fromMaybe, isJust)
 import Data.Word (Word16, Word8)
-import GHC.Conc (disableAllocationLimit, enableAllocationLimit, setAllocationCounter)
+import GHC.Conc (
+    disableAllocationLimit,
+    enableAllocationLimit,
+    setAllocationCounter,
+ )
 import Network.TLS
 import Network.TLS.Internal
 import Network.TLS.QUIC (errorToAlertDescription)
@@ -64,20 +69,29 @@ spec = do
 
     describe "session data" $ do
         prop "decodes what it encodes" $ \sd ->
-            decodeSessionData (encodeSessionData sd) `shouldBe` Just sd
+            (encodeSessionData sd >>= decodeSessionData) `shouldBe` Just sd
         it "keeps its format" $
             encodeSessionData defaultSessionData{sessionSecret = B.singleton 0x73}
-                `shouldBe` B.pack [1, 3, 4, 0, 0, 0, 0, 0, 1, 0x73, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+                `shouldBe` Just
+                    (B.pack [1, 3, 4, 0, 0, 0, 0, 0, 1, 0x73, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        it "refuses a field too long for the format" $ do
+            let long = B.replicate 0x10000 0x61
+                sd = defaultSessionData
+            encodeSessionData sd{sessionSecret = long} `shouldBe` Nothing
+            encodeSessionData sd{sessionALPN = Just long} `shouldBe` Nothing
+            encodeSessionData sd{sessionClientSNI = Just (replicate 0x10000 'a')}
+                `shouldBe` Nothing
+            encodeSessionData sd{sessionSecret = B.take 0xffff long} `shouldSatisfy` isJust
         prop "refuses a truncated or extended encoding" $ \sd -> do
-            let bs = encodeSessionData sd
+            let bs = fromMaybe (error "too long") $ encodeSessionData sd
             forM_ [0 .. B.length bs - 1] $ \n ->
                 decodeSessionData (B.take n bs) `shouldBe` Nothing
             decodeSessionData (B.snoc bs 0) `shouldBe` Nothing
         prop "refuses another format" $ \sd ->
-            decodeSessionData (B.cons 2 $ B.drop 1 $ encodeSessionData sd)
+            (decodeSessionData . B.cons 2 . B.drop 1 =<< encodeSessionData sd)
                 `shouldBe` Nothing
         prop "yields Nothing rather than throwing" $ \ws ->
-            void $ evaluate $ fmap encodeSessionData $ decodeSessionData $ B.pack ws
+            void $ evaluate $ (>>= encodeSessionData) $ decodeSessionData $ B.pack ws
     describe "encoder/decoder" $ do
         prop "can encode/decode Header" $ \x -> do
             decodeHeader (encodeHeader x) `shouldBe` Right x
@@ -121,7 +135,9 @@ spec = do
         it "answers bytes after a compressed certificate with decode_error" $ do
             let plain = encodeCertificate13 B.empty (CertificateChain []) []
                 compressed = BL.toStrict $ compress $ BL.fromStrict plain
-            either (Just . errorToAlertDescription) (const Nothing)
+            either
+                (Just . errorToAlertDescription)
+                (const Nothing)
                 ( decodeHandshake13 HandshakeType_CompressedCertificate $
                     runPut $ do
                         putWord16 1
@@ -139,7 +155,9 @@ spec = do
         -- key exchange, has been negotiated -- not, say, after Finished.
         -- One that comes without is out of order: unexpected_message.
         it "answers a ClientKeyExchange before a key exchange with unexpected_message" $
-            either (Just . errorToAlertDescription) (const Nothing)
+            either
+                (Just . errorToAlertDescription)
+                (const Nothing)
                 ( decodeHandshake
                     CurrentParams{cParamsVersion = TLS12, cParamsKeyXchgType = Nothing}
                     HandshakeType_ClientKeyXchg
@@ -148,18 +166,18 @@ spec = do
                 `shouldBe` Just UnexpectedMessage
         -- RFC 7301 Section 3.1: protocol_name_list<2..2^16-1> of
         -- ProtocolName<1..2^8-1>.
-        it "refuses a malformed application_layer_protocol_negotiation" $
-            forM_
+        it "refuses a malformed application_layer_protocol_negotiation"
+            $ forM_
                 [ B.empty -- empty extension
                 , B.pack [0, 0] -- empty list
                 , B.pack [0, 1, 0] -- empty ProtocolName
                 , B.pack [0, 2, 1, 104, 2, 104, 50] -- trailing data
                 ]
-                $ \bs ->
-                    ( extensionDecode MsgTClientHello bs
-                        :: Maybe ApplicationLayerProtocolNegotiation
-                    )
-                        `shouldBe` Nothing
+            $ \bs ->
+                ( extensionDecode MsgTClientHello bs
+                    :: Maybe ApplicationLayerProtocolNegotiation
+                )
+                    `shouldBe` Nothing
         it "decodes an application_layer_protocol_negotiation" $
             ( extensionDecode MsgTClientHello (B.pack [0, 3, 2, 104, 50])
                 :: Maybe ApplicationLayerProtocolNegotiation
@@ -169,7 +187,9 @@ spec = do
         -- malformed -- a decode_error -- rather than a point that does not
         -- decode, which is an illegal_parameter.
         it "answers an empty ECDH public key with decode_error" $
-            either (Just . errorToAlertDescription) (const Nothing)
+            either
+                (Just . errorToAlertDescription)
+                (const Nothing)
                 ( decodeHandshake
                     CurrentParams
                         { cParamsVersion = TLS12
@@ -184,21 +204,25 @@ spec = do
         -- not valid, which is an illegal_parameter.
         -- RFC 6066 Section 3: server_name_list<1..2^16-1> of
         -- HostName<1..2^16-1>.
-        it "refuses a malformed server_name in ClientHello" $
-            forM_
+        it "refuses a malformed server_name in ClientHello"
+            $ forM_
                 [ B.empty -- empty extension
                 , B.pack [0, 0] -- empty list
                 , B.pack [0, 3, 0, 0, 0] -- empty host_name
                 , B.pack [0, 4, 0, 0, 1, 101, 120] -- trailing data
                 ]
-                $ \bs ->
-                    (extensionDecode MsgTClientHello bs :: Maybe ServerName)
-                        `shouldBe` Nothing
+            $ \bs ->
+                (extensionDecode MsgTClientHello bs :: Maybe ServerName)
+                    `shouldBe` Nothing
         it "decodes a server_name in ClientHello" $
-            (extensionDecode MsgTClientHello (B.pack [0, 4, 0, 0, 1, 101]) :: Maybe ServerName)
+            ( extensionDecode MsgTClientHello (B.pack [0, 4, 0, 0, 1, 101])
+                :: Maybe ServerName
+            )
                 `shouldBe` Just (ServerName [ServerNameHostName "e"])
         it "answers an empty DH public key with decode_error" $
-            either (Just . errorToAlertDescription) (const Nothing)
+            either
+                (Just . errorToAlertDescription)
+                (const Nothing)
                 ( decodeHandshake
                     CurrentParams
                         { cParamsVersion = TLS12
@@ -221,7 +245,8 @@ spec = do
                         decodeHandshake13 HandshakeType_CompressedCertificate encoded
             decoded `shouldSatisfy` isLeft
 
-compressedCertificateAlert :: Word16 -> Int -> ByteString -> Maybe AlertDescription
+compressedCertificateAlert
+    :: Word16 -> Int -> ByteString -> Maybe AlertDescription
 compressedCertificateAlert algo len compressed =
     either (Just . errorToAlertDescription) (const Nothing) $
         decodeHandshake13 HandshakeType_CompressedCertificate $
@@ -332,31 +357,37 @@ type Decoder a = MessageType -> ByteString -> Maybe a
 
 extensionDecoders :: [(String, MessageType -> ByteString -> IO String)]
 extensionDecoders =
-    [
-      entry "ServerName" (extensionDecode :: Decoder ServerName),
-      entry "MaxFragmentLength" (extensionDecode :: Decoder MaxFragmentLength),
-      entry "SecureRenegotiation" (extensionDecode :: Decoder SecureRenegotiation),
-      entry "ApplicationLayerProtocolNegotiation" (extensionDecode :: Decoder ApplicationLayerProtocolNegotiation),
-      entry "ExtendedMainSecret" (extensionDecode :: Decoder ExtendedMainSecret),
-      entry "CompressCertificate" (extensionDecode :: Decoder CompressCertificate),
-      entry "SupportedGroups" (extensionDecode :: Decoder SupportedGroups),
-      entry "EcPointFormatsSupported" (extensionDecode :: Decoder EcPointFormatsSupported),
-      entry "RecordSizeLimit" (extensionDecode :: Decoder RecordSizeLimit),
-      entry "SessionTicket" (extensionDecode :: Decoder SessionTicket),
-      entry "HeartBeat" (extensionDecode :: Decoder HeartBeat),
-      entry "SignatureAlgorithms" (extensionDecode :: Decoder SignatureAlgorithms),
-      entry "SignatureAlgorithmsCert" (extensionDecode :: Decoder SignatureAlgorithmsCert),
-      entry "SupportedVersions" (extensionDecode :: Decoder SupportedVersions),
-      entry "KeyShare" (extensionDecode :: Decoder KeyShare),
-      entry "PostHandshakeAuth" (extensionDecode :: Decoder PostHandshakeAuth),
-      entry "PskKeyExchangeModes" (extensionDecode :: Decoder PskKeyExchangeModes),
-      entry "PreSharedKey" (extensionDecode :: Decoder PreSharedKey),
-      entry "EarlyDataIndication" (extensionDecode :: Decoder EarlyDataIndication),
-      entry "Cookie" (extensionDecode :: Decoder Cookie),
-      entry "CertificateAuthorities" (extensionDecode :: Decoder CertificateAuthorities),
-      entry "EchOuterExtensions" (extensionDecode :: Decoder EchOuterExtensions),
-      entry "EncryptedClientHello" (extensionDecode :: Decoder EncryptedClientHello)
+    [ entry "ServerName" (extensionDecode :: Decoder ServerName)
+    , entry "MaxFragmentLength" (extensionDecode :: Decoder MaxFragmentLength)
+    , entry "SecureRenegotiation" (extensionDecode :: Decoder SecureRenegotiation)
+    , entry
+        "ApplicationLayerProtocolNegotiation"
+        (extensionDecode :: Decoder ApplicationLayerProtocolNegotiation)
+    , entry "ExtendedMainSecret" (extensionDecode :: Decoder ExtendedMainSecret)
+    , entry "CompressCertificate" (extensionDecode :: Decoder CompressCertificate)
+    , entry "SupportedGroups" (extensionDecode :: Decoder SupportedGroups)
+    , entry
+        "EcPointFormatsSupported"
+        (extensionDecode :: Decoder EcPointFormatsSupported)
+    , entry "RecordSizeLimit" (extensionDecode :: Decoder RecordSizeLimit)
+    , entry "SessionTicket" (extensionDecode :: Decoder SessionTicket)
+    , entry "HeartBeat" (extensionDecode :: Decoder HeartBeat)
+    , entry "SignatureAlgorithms" (extensionDecode :: Decoder SignatureAlgorithms)
+    , entry
+        "SignatureAlgorithmsCert"
+        (extensionDecode :: Decoder SignatureAlgorithmsCert)
+    , entry "SupportedVersions" (extensionDecode :: Decoder SupportedVersions)
+    , entry "KeyShare" (extensionDecode :: Decoder KeyShare)
+    , entry "PostHandshakeAuth" (extensionDecode :: Decoder PostHandshakeAuth)
+    , entry "PskKeyExchangeModes" (extensionDecode :: Decoder PskKeyExchangeModes)
+    , entry "PreSharedKey" (extensionDecode :: Decoder PreSharedKey)
+    , entry "EarlyDataIndication" (extensionDecode :: Decoder EarlyDataIndication)
+    , entry "Cookie" (extensionDecode :: Decoder Cookie)
+    , entry
+        "CertificateAuthorities"
+        (extensionDecode :: Decoder CertificateAuthorities)
+    , entry "EchOuterExtensions" (extensionDecode :: Decoder EchOuterExtensions)
+    , entry "EncryptedClientHello" (extensionDecode :: Decoder EncryptedClientHello)
     ]
   where
     entry name decode = (name, \mt bs -> name <$ evaluate (length (show (decode mt bs))))
-

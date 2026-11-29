@@ -79,7 +79,7 @@ oneSessionTicket =
     noSessionManager
         { sessionResume = resume
         , sessionResumeOnlyOnce = resume
-        , sessionEstablish = \_ dat -> return $ Just $ encodeSessionData dat
+        , sessionEstablish = \_ dat -> return $ encodeSessionData dat
         , sessionInvalidate = \_ -> return ()
         , sessionUseTicket = True
         }
