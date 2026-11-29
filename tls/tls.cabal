@@ -148,6 +148,7 @@ executable tls-server
     other-modules:
         Common
         Server
+        Signal
         Imports
 
     default-language:   Haskell2010
@@ -181,6 +182,7 @@ executable tls-client
     other-modules:
         Client
         Common
+        Signal
         Imports
 
     default-language:   Haskell2010
@@ -199,6 +201,9 @@ executable tls-client
         network-run >=0.8 && <0.9,
         stm,
         tls
+
+    if !os(windows)
+        build-depends: unix
 
     if flag(devel)
 
