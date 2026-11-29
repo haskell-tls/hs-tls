@@ -1,5 +1,4 @@
 {-# LANGUAGE BangPatterns #-}
-{-# LANGUAGE CPP #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
 
@@ -22,13 +21,12 @@ import System.Environment (getArgs)
 import System.Exit
 import System.IO
 import System.X509
-#if !defined(mingw32_HOST_OS)
-import System.Posix.Signals (Handler (..), installHandler, sigINT, sigTERM)
-#endif
+import Text.Read (readMaybe)
 
 import Common
 import Imports
 import Server
+import Signal
 
 data Options = Options
     { optDebugLog :: Bool
@@ -44,6 +42,7 @@ data Options = Options
     , optTraceKey :: Bool
     , optUseWeakCiphers :: Bool
     , optServerName :: Maybe HostName
+    , optIdleTimeout :: Maybe Int
     }
     deriving (Show)
 
@@ -63,6 +62,7 @@ defaultOptions =
         , optTraceKey = False
         , optUseWeakCiphers = False
         , optServerName = Nothing
+        , optIdleTimeout = Just 30
         }
 
 options :: [OptDescr (Options -> Options)]
@@ -88,7 +88,7 @@ options =
         (ReqArg (\file o -> o{optKeyLogFile = Just file}) "<file>")
         "a file to store negotiated secrets"
     , Option
-        ['g']
+        ['G']
         ["groups"]
         (ReqArg (\gs o -> o{optGroups = Just $ readGroups gs}) "<groups>")
         "groups for key exchange"
@@ -103,7 +103,7 @@ options =
         (ReqArg (\fl o -> o{optKeyFile = fl}) "<file>")
         "key file"
     , Option
-        ['t']
+        ['A']
         ["trusted-anchor"]
         (ReqArg (\fl o -> o{optTrustedAnchor = Just fl}) "<file>")
         "trusted anchor file"
@@ -132,6 +132,11 @@ options =
         ["server-name"]
         (ReqArg (\n o -> o{optServerName = Just n}) "<name>")
         "refuse other names in SNI with unrecognized_name"
+    , Option
+        ['I']
+        ["idle-timeout"]
+        (ReqArg (\n o -> o{optIdleTimeout = readMaybe n}) "<seconds>")
+        "give up on a client silent for this long (default 30, none with 0)"
     ]
 
 usage :: String
@@ -141,7 +146,7 @@ showUsageAndExit :: String -> IO a
 showUsageAndExit msg = do
     putStrLn msg
     putStrLn $ usageInfo usage options
-    exitFailure
+    exitWith $ ExitFailure 2
 
 serverOpts :: [String] -> IO (Options, [String])
 serverOpts argv =
@@ -157,13 +162,15 @@ main = do
     (host, port) <- case ips of
         [h, p] -> return (h, p)
         _ -> showUsageAndExit "cannot recognize <addr> and <port>\n"
+    idleTimeout <-
+        maybe (showUsageAndExit "--idle-timeout takes seconds") return optIdleTimeout
     let groups = fromMaybe defaultGroups optGroups
         defaultGroups
             | optUseWeakCiphers = supportedGroups defaultSupported
             -- excluding FFDHE8192 for retry
             | otherwise = FFDHE8192 `delete` supportedGroups defaultSupported
         -- A TLS 1.3 server picks a group from supportedGroupsTLS13, so the
-        -- groups given with -g go there too.  Without -g, the default
+        -- groups given with -G go there too.  Without -G, the default
         -- preference stands.
         groupsTLS13 = maybe (supportedGroupsTLS13 defaultSupported) (: []) optGroups
     when (null groups) $ do
@@ -175,7 +182,9 @@ main = do
         mstore' <- case optTrustedAnchor of
             Nothing -> Just <$> getSystemCertificateStore
             Just file -> readCertificateStore file
-        when (isNothing mstore') $ showUsageAndExit "cannot set trusted anchor"
+        when (isNothing mstore') $ do
+            putStrLn "Error: cannot set trusted anchor"
+            exitFailure
         return mstore'
     ech <- case optECHKeyFile of
         Nothing -> case optECHConfigFile of
@@ -198,11 +207,14 @@ main = do
     makeCipherShowPretty
     stopping <- newTVarIO False
     let stop = readTVar stopping >>= check
-        giveUp n = (stop `orElse`) <$> deadline n
+        after n = (stop `orElse`) <$> deadline n
+        giveUp = GiveUp{idle = after idleTimeout, within = after}
+        -- The first signal stops the server gracefully, a second one
+        -- ends the process.
         settings =
             defaultServerSettings
                 { settingsInstallShutdownHandler = \stopServer ->
-                    installShutdownHandler $ do
+                    onInterrupt $ do
                         atomically $ writeTVar stopping True
                         stopServer
                 }
@@ -232,7 +244,7 @@ main = do
                     --                    , loggingIORecv = \hd bs -> putStrLn $ "}} " ++ show hd ++ " " ++ showBytesHex bs
                     }
         when (optDebugLog || optShow) $ putStrLn "------------------------"
-        r <- giveUp idleTimeout >>= handshakeWith ctx
+        r <- idle giveUp >>= handshakeWith ctx
         case r of
             Left () -> putStrLn "Handshake...gave up"
             Right () -> do
@@ -241,18 +253,6 @@ main = do
                 server ctx giveUp optShow
                 -- close_notify is sent even when stopping
                 deadline 3 >>= byeWith ctx
-
--- | SIGINT and SIGTERM stop the server: it accepts no more, and the
--- connections give up and end.
-installShutdownHandler :: IO () -> IO ()
-#if defined(mingw32_HOST_OS)
-installShutdownHandler _ = return ()
-#else
-installShutdownHandler action = do
-    let handler = Catch action
-    void $ installHandler sigINT handler Nothing
-    void $ installHandler sigTERM handler Nothing
-#endif
 
 getServerParams
     :: Credentials

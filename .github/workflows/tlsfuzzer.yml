@@ -210,7 +210,7 @@ jobs:
         TLS_PORT: 4434
       run: |
         . "$RUNNER_TEMP/start-server.sh"
-        start_server server-auth.log -a -t "$CERT_DIR/cacert.pem" \
+        start_server server-auth.log -a --trusted-anchor "$CERT_DIR/cacert.pem" \
           --key="$CERT_DIR/serverkey.pem" --cert="$CERT_DIR/servercert.pem"
         bash test-auth.sh
         CLIENT_KEY="$CERT_DIR/client-ecdsakey.pem" \
@@ -231,7 +231,7 @@ jobs:
         LIST: list-auth2.txt
       run: |
         . "$RUNNER_TEMP/start-server.sh"
-        start_server server-pha.log -t "$CERT_DIR/cacert.pem" \
+        start_server server-pha.log --trusted-anchor "$CERT_DIR/cacert.pem" \
           --key="$CERT_DIR/serverkey.pem" --cert="$CERT_DIR/servercert.pem"
         bash test-auth.sh
 

@@ -3,6 +3,7 @@
 
 module Client (
     Aux (..),
+    GaveUp (..),
     Cli,
     clientHTTP11,
     clientDNS,
@@ -27,9 +28,12 @@ data Aux = Aux
     , auxDebugPrint :: String -> IO ()
     , auxShow :: ByteString -> IO ()
     , auxReadResumptionData :: IO [(SessionID, SessionData)]
-    , auxGiveUp :: STM ()
-    -- ^ The deadline of the connection
+    , auxGiveUp :: STM GaveUp
+    -- ^ The deadline of the connection, or the first interrupt
     }
+
+-- | Why the client gave up.
+data GaveUp = TimedOut | Interrupted
 
 type Cli = Aux -> NonEmpty ByteString -> Context -> IO ()
 
@@ -69,10 +73,13 @@ consume ctx Aux{..} = loop
             then auxShow "\n"
             else auxShow bs >> loop
 
--- | The result of a function taking a give-up, exiting with a failure
--- when the deadline has passed.
-orExit :: Either () a -> IO a
+-- | The result of a function taking a give-up, exiting with 124 when
+-- the deadline has passed and with 130 when interrupted.
+orExit :: Either GaveUp a -> IO a
 orExit (Right a) = return a
-orExit (Left ()) = do
-    putStrLn "Error: timeout"
-    exitFailure
+orExit (Left TimedOut) = do
+    putStrLn "Gave up: timeout"
+    exitWith $ ExitFailure 124
+orExit (Left Interrupted) = do
+    putStrLn "Gave up: interrupted"
+    exitWith $ ExitFailure 130

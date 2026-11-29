@@ -8,7 +8,7 @@
 module Main where
 
 import Control.Concurrent
-import Control.Concurrent.STM (retry)
+import Control.Concurrent.STM
 import qualified Control.Exception as E
 import qualified Data.ByteString.Base16 as BS16
 import qualified Data.ByteString.Char8 as C8
@@ -26,10 +26,12 @@ import System.Console.GetOpt
 import System.Environment
 import System.Exit
 import System.X509
+import Text.Read (readMaybe)
 
 import Client
 import Common
 import Imports
+import Signal
 
 data Options = Options
     { optDebugLog :: Bool
@@ -50,7 +52,7 @@ data Options = Options
     , optIPv4Only :: Bool
     , optIPv6Only :: Bool
     , optTrustedAnchor :: Maybe FilePath
-    , optTimeout :: Int
+    , optTimeout :: Maybe Int
     }
     deriving (Show)
 
@@ -75,7 +77,7 @@ defaultOptions =
         , optIPv4Only = False
         , optIPv6Only = False
         , optTrustedAnchor = Nothing
-        , optTimeout = 30
+        , optTimeout = Just 30
         }
 
 usage :: String
@@ -99,7 +101,7 @@ options =
         (ReqArg (\file o -> o{optKeyLogFile = Just file}) "<file>")
         "a file to store negotiated secrets"
     , Option
-        ['g']
+        ['G']
         ["groups"]
         (ReqArg (\gs o -> o{optGroups = readGroups gs}) "<groups>")
         "specify groups"
@@ -169,14 +171,14 @@ options =
         (NoArg (\o -> o{optIPv6Only = True, optIPv4Only = False}))
         "IPv6 only"
     , Option
-        ['t']
+        ['A']
         ["trusted-anchor"]
         (ReqArg (\fl o -> o{optTrustedAnchor = Just fl}) "<file>")
         "trusted anchor file"
     , Option
-        []
+        ['t']
         ["timeout"]
-        (ReqArg (\n o -> o{optTimeout = read n}) "<seconds>")
+        (ReqArg (\n o -> o{optTimeout = readMaybe n}) "<seconds>")
         "give up on each connection after this (default 30, none with 0)"
     ]
 
@@ -185,7 +187,7 @@ showUsageAndExit msg = do
     putStrLn msg
     putStrLn $ usageInfo usage options
     putStrLn $ "  <groups> = " ++ intercalate "," (map fst namedGroups)
-    exitFailure
+    exitWith $ ExitFailure 2
 
 clientOpts :: [String] -> IO (Options, [String])
 clientOpts argv =
@@ -202,6 +204,11 @@ main = do
         _ : [] -> showUsageAndExit usage
         h : p : [] -> return (h, p, ["/"])
         h : p : ps -> return (h, p, C8.pack <$> NE.fromList ps)
+    when (isNothing optTimeout) $ showUsageAndExit "--timeout takes seconds"
+    -- The first signal makes the client give up, a second one ends the
+    -- process.
+    interrupted <- newTVarIO False
+    onInterrupt $ atomically $ writeTVar interrupted True
     when (null optGroups) $ do
         putStrLn "Error: unsupported groups"
         exitFailure
@@ -229,14 +236,16 @@ main = do
                 , auxDebugPrint = debug
                 , auxShow = showContent
                 , auxReadResumptionData = readIORef ref
-                , auxGiveUp = retry
+                , auxGiveUp = Interrupted <$ (readTVar interrupted >>= check)
                 }
     mstore <- case optTrustedAnchor of
         Nothing ->
             if optValidate then Just <$> getSystemCertificateStore else return Nothing
         Just file -> do
             mstore' <- readCertificateStore file
-            when (isNothing mstore') $ showUsageAndExit "cannot set trusted anchor"
+            when (isNothing mstore') $ do
+                putStrLn "Error: cannot set trusted anchor"
+                exitFailure
             return mstore'
     echConfList <- case optECHConfigFile of
         Nothing -> return []
@@ -360,8 +369,9 @@ runTLS
     -> IO a
 runTLS Options{..} cparams aux0 action =
     runTCPClientWithSettings settings (auxAuthority aux0) (auxPort aux0) $ \sock -> do
-        giveUp <- deadline optTimeout
-        let aux = aux0{auxGiveUp = giveUp}
+        expired <- deadline $ fromMaybe 0 optTimeout
+        let giveUp = auxGiveUp aux0 `orElse` (TimedOut <$ expired)
+            aux = aux0{auxGiveUp = giveUp}
         ctx <- contextNew sock cparams
         when optDebugLog $
             contextHookSetLogging

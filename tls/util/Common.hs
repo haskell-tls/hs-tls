@@ -144,7 +144,8 @@ deadline :: Int -> IO (STM ())
 deadline n
     | n <= 0 = return retry
     | otherwise = do
-        tv <- registerDelay $ min n 2000 * 1000000
+        -- capped at 'maxBound' microseconds rather than wrapping around
+        tv <- registerDelay $ min (maxBound `div` 1000000) n * 1000000
         return $ readTVar tv >>= check
 
 -- | Catching only the errors a TLS connection is expected to end with.

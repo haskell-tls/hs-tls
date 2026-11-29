@@ -1,8 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 module Server (
-    GiveUp,
-    idleTimeout,
+    GiveUp (..),
     server,
 ) where
 
@@ -37,13 +36,12 @@ html =
   where
     body = "<html><<body>Hello world!</body></html>"
 
--- | Making a give-up which fires once the server is told to stop or
--- the seconds given have passed.
-type GiveUp = Int -> IO (STM.STM ())
-
--- Seconds a client may stay silent.
-idleTimeout :: Int
-idleTimeout = 30
+-- | Give-ups which fire once the server is told to stop, or once the
+-- client has been silent for the idle timeout or for the seconds given.
+data GiveUp = GiveUp
+    { idle :: IO (STM.STM ())
+    , within :: Int -> IO (STM.STM ())
+    }
 
 -- An HTTP request is answered with HTML, anything else is echoed.
 -- tlsfuzzer's test-lengths.py sends "A..A\n", or just "\n", and expects
@@ -70,13 +68,13 @@ echo ctx giveUp = loop
 -- | 'Nothing' when giving up.
 recv :: Context -> GiveUp -> IO (Maybe ByteString)
 recv ctx giveUp = do
-    g <- giveUp idleTimeout
+    g <- idle giveUp
     either (const Nothing) Just <$> recvDataWith ctx g
 
 -- | 'False' when giving up or when the client has closed gracefully.
 send :: Context -> GiveUp -> ByteString -> IO Bool
 send ctx giveUp bs = do
-    g <- giveUp idleTimeout
+    g <- idle giveUp
     isRight
         <$> respectingGracefulClose ctx (Left ()) (sendDataWith ctx (CL8.fromStrict bs) g)
 
@@ -98,7 +96,7 @@ handleHTML ctx giveUp showRequest ini = do
         `E.finally` (STM.atomically (STM.writeTVar done True) >> takeMVar finished)
   where
     reader chan stop = do
-        g <- giveUp idleTimeout
+        g <- idle giveUp
         r <- tryExpected $ recvDataWith ctx (stop `STM.orElse` g)
         case r of
             Right (Right bs) | bs /= "" -> writeChan chan bs >> reader chan stop
@@ -108,7 +106,7 @@ handleHTML ctx giveUp showRequest ini = do
         bs <- getLine
         when ("GET /keyupdate" `BS.isPrefixOf` bs) $ do
             -- giving up if the peer does not read for 5 seconds
-            g <- giveUp 5
+            g <- within giveUp 5
             r <- updateKeyWith ctx TwoWay g
             putStrLn $
                 "Updating key..."
@@ -127,7 +125,7 @@ handleHTML ctx giveUp showRequest ini = do
     -- The response is sent only after the authentication.
     -- giving up if the client does not respond in 10 seconds
     authenticated wait = do
-        g <- giveUp 10
+        g <- within giveUp 10
         r <- wait g
         putStrLn $ "Post handshake authentication..." ++ either (const "gave up") show r
         return $ case r of
