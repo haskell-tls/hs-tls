@@ -10,7 +10,7 @@ import Control.Concurrent (
     takeMVar,
     threadDelay,
  )
-import Control.Concurrent.Async (concurrently_)
+import Control.Concurrent.Async (concurrently_, withAsync)
 import qualified Control.Concurrent.STM as STM
 import qualified Control.Exception as E
 import Control.Monad
@@ -303,6 +303,8 @@ spec = do
             handshake13_key_share_order id
         it "orders key_share as supported_groups whatever the hook returns" $
             handshake13_key_share_order (const [FFDHE2048, X25519, X25519MLKEM768])
+        it "sends no pending flight when interrupted asynchronously" $
+            handshake13_flight_async
         prop "can handshake with TLS 1.3 Post-handshake auth" post_handshake_auth
         prop
             "delivers data while an asynchronous post-handshake auth is pending"
@@ -3367,6 +3369,33 @@ handshake13_x25519mlkem768_zero_x25519 = do
 
 -- RFC 9846 Section 4.3.8: the key shares appear in the order of
 -- supported_groups.  FFDHE2048 is not in the default supported_groups.
+-- | The server is interrupted while its first flight is being built, after
+-- ServerHello is loaded: the client receives nothing.
+handshake13_flight_async :: IO ()
+handshake13_flight_async = do
+    CSP13 (cli, srv) <- generate arbitrary
+    let slow exts = threadDelay 10000000 >> return exts
+        -- one group, so that there is no HelloRetryRequest
+        params =
+            ( cli{clientSupported = (clientSupported cli){supportedGroups = [X25519]}}
+            , srv
+                { serverSupported =
+                    (serverSupported srv)
+                        { supportedGroups = [X25519]
+                        , supportedGroupsTLS13 = [[X25519]]
+                        }
+                , serverHooks = (serverHooks srv){onEncryptedExtensionsCreating = slow}
+                }
+            )
+    received <- newIORef False
+    withPairContextWith (id, id) params $ \(cctx, sctx) -> do
+        contextHookSetHandshakeRecv cctx $ \h -> writeIORef received True >> return h
+        contextHookSetHandshake13Recv cctx $ \h -> writeIORef received True >> return h
+        withAsync (E.try (handshake cctx) :: IO (Either E.SomeException ())) $ \_ -> do
+            timeout 300000 (handshake sctx) `shouldReturn` Nothing
+            threadDelay 300000
+    readIORef received `shouldReturn` False
+
 handshake13_key_share_order :: ([Group] -> [Group]) -> IO ()
 handshake13_key_share_order hook = do
     CSP13 (cli, srv) <- generate arbitrary
