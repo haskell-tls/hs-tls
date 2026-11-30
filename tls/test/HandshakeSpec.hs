@@ -44,6 +44,7 @@ import Test.QuickCheck
 import API
 import Arbitrary
 import Certificate (arbitraryRSACredentialWithPurpose, arbitraryX509WithKey)
+import Deprecated
 import PipeChan
 import PubKey (rsaParams)
 import Run
@@ -3446,11 +3447,11 @@ post_handshake_auth (CSP13 (clientParam, serverParam)) = do
     hsServer ctx = do
         handshake ctx
         recvDataAssert ctx "request 1"
-        _ <- requestCertificate ctx -- single request
+        _ <- requestCertificateSync ctx -- single request
         sendData ctx "response 1"
         recvDataAssert ctx "request 2"
-        _ <- requestCertificate ctx
-        _ <- requestCertificate ctx -- two simultaneously
+        _ <- requestCertificateSync ctx
+        _ <- requestCertificateSync ctx -- two simultaneously
         sendData ctx "response 2"
 
 -- | After a rejected certificate, the alert has closed the connection.
@@ -3468,7 +3469,7 @@ post_handshake_auth_sync_fail = do
     hsServer ctx = do
         handshake ctx
         recvDataAssert ctx "request 1"
-        void (requestCertificate ctx) `shouldThrow` anyTLSException
+        void (requestCertificateSync ctx) `shouldThrow` anyTLSException
         sendData ctx "response 1" `shouldThrow` anyTLSException
 
 type PairParams = (ClientParams, ServerParams)
