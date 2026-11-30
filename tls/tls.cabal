@@ -222,6 +222,7 @@ test-suite spec
         Certificate
         ChannelBindingSpec
         CiphersSpec
+        Deprecated
         ECHSpec
         GiveUpSpec
         EncodeSpec

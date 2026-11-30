@@ -4,7 +4,7 @@ packages:
   - tls
   - tls-session-manager
 extra-deps:
-  - crypto-token-0.2.1
+  - crypto-token-0.2.2
   - crypton-2.3.0
   - crypton-asn1-encoding-0.11.0
   - crypton-asn1-parse-0.10.0
