@@ -10,6 +10,8 @@
   [#687](https://github.com/haskell-tls/hs-tls/pull/687)
 * Label the pruning thread.
   [#695](https://github.com/haskell-tls/hs-tls/pull/695)
+* Require crypto-token 0.2.2.
+  [#699](https://github.com/haskell-tls/hs-tls/pull/699)
 
 ## 0.1.4
 
