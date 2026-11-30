@@ -30,6 +30,8 @@
   [#690](https://github.com/haskell-tls/hs-tls/pull/690)
 * util: keep -t and -g, timeout is -T.
   [#691](https://github.com/haskell-tls/hs-tls/pull/691)
+* requestCertificateAsyncWith gives up on sending the request too.
+  [#693](https://github.com/haskell-tls/hs-tls/pull/693)
 
 ## Version 2.6.4
 
