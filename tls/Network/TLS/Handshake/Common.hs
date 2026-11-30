@@ -88,7 +88,7 @@ handleException ctx f = catchException f $ \exception -> do
     established <- ctxEstablished ctx
     setEstablished ctx NotEstablished
     -- A failure of the send, whatever it is, must not skip 'setEOF'.
-    (`catchException` \_ -> return ()) $ do
+    (`catchException` \_ -> return ()) $ sendLastLocked ctx $ do
         tls13 <- tls13orLater ctx
         if tls13
             then do

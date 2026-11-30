@@ -57,7 +57,10 @@ import Network.TLS.Context.Internal (
     RoleParams (..),
     ctxTxBroken,
     gaveUpSending,
+    getRTT,
     incrementTLS13KeyUpdateCount,
+    lastSendBound,
+    sendLast,
     myRxGiveUp,
     resetTLS13KeyUpdateCount,
     throwBroken,
@@ -89,7 +92,6 @@ import Network.TLS.Types (
     Bulk (..),
     Cipher (..),
     HostName,
-    Millisecond,
     Role (..),
  )
 import Network.TLS.Util (catchException, mapChunks_)
@@ -233,20 +235,6 @@ waitAuthFailureGivingUp ctx giveUp given = do
 throwPending :: E.SomeException -> IO a
 throwPending = throwBroken "the receive waiting for an authentication failure failed"
 
-rttFactor :: Int
-rttFactor = 3
-
--- | An upper bound of the RTT measured in the handshake, which sets how
--- long to wait for the peer.
-maxWaitRTT :: Millisecond
-maxWaitRTT = 1000
-
-getRTT :: Context -> IO Int
-getRTT ctx = do
-    rtt <- tls13stRTT <$> getTLS13State ctx
-    let rtt' = max 10 $ fromIntegral $ min maxWaitRTT rtt
-    return (rtt' * rttFactor * 1000) -- ms to us
-
 -- | Notify the peer that this side wants to close the connection, by
 -- sending close_notify.  It should be called before closing the backend.
 -- This doesn't actually close the backend.  Nothing is sent after a failed
@@ -361,9 +349,8 @@ bye_ ctx giveUp = do
 -- ECONNRESET is then just the end of it.
 sending :: Context -> STM () -> IO () -> IO ()
 sending ctx giveUp send = E.handleJust ignorable return $ do
-    rtt <- getRTT ctx
-    late <- registerDelay $ max 1000000 rtt
-    let g = (readTVar late >>= check) `orElse` giveUp
+    late <- lastSendBound ctx
+    let g = late `orElse` giveUp
     void $ withWriteLockGivingUp ctx g $ withTxGiveUp ctx g send
   where
     ignorable :: E.SomeException -> Maybe ()
@@ -908,7 +895,7 @@ terminateWithWriteLock
     -> AlertDescription
     -> String
     -> IO a
-terminateWithWriteLock ctx send err level desc reason = withWriteLock ctx $ do
+terminateWithWriteLock ctx send err level desc reason = do
     tls13 <- tls13orLater ctx
     unless tls13 $ do
         -- TLS 1.2 uses the same session ID and session data
@@ -921,7 +908,8 @@ terminateWithWriteLock ctx send err level desc reason = withWriteLock ctx $ do
             Session (Just sid) ->
                 -- calling even session ticket manager anyway
                 sessionInvalidate (sharedSessionManager $ ctxShared ctx) sid
-    catchException (send [(level, desc)]) (\_ -> return ())
+    -- not held up by a peer which does not read
+    catchException (sendLast ctx $ send [(level, desc)]) (\_ -> return ())
     setEOF ctx
     debugError (ctxDebug ctx) reason
     E.throwIO (Terminated False reason err)
