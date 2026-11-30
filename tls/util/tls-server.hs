@@ -155,7 +155,7 @@ serverOpts argv =
         (_, _, errs) -> showUsageAndExit $ concat errs
 
 main :: IO ()
-main = do
+main = reportingIOErrors $ do
     hSetBuffering stdout NoBuffering
     args <- getArgs
     (Options{..}, ips) <- serverOpts args
