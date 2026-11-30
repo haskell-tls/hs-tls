@@ -8,6 +8,8 @@
   [#685](https://github.com/haskell-tls/hs-tls/pull/685)
 * encodeSessionData returns Maybe
   [#687](https://github.com/haskell-tls/hs-tls/pull/687)
+* Label the pruning thread.
+  [#695](https://github.com/haskell-tls/hs-tls/pull/695)
 
 ## 0.1.4
 

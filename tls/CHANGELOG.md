@@ -34,6 +34,8 @@
   [#693](https://github.com/haskell-tls/hs-tls/pull/693)
 * util: report an IOException in one line.
   [#694](https://github.com/haskell-tls/hs-tls/pull/694)
+* Label the library's threads; no alert wait in QUIC.
+  [#695](https://github.com/haskell-tls/hs-tls/pull/695)
 
 ## Version 2.6.4
 
