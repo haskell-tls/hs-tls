@@ -75,6 +75,21 @@ spec = describe "giving up" $ do
                 sendData cCtx "abc"
                 timeout 5000000 (wait reader) `shouldReturn` Just "abc"
 
+    it "handshakeWith takes a give-up for no error" $
+        withSockets $ \(cs, ss) -> do
+            (_, sParams) <- generate arbitraryPairParams13
+            errors <- newTVarIO []
+            let record e = atomically $ modifyTVar' errors (e :)
+                sParams' = sParams{serverDebug = (serverDebug sParams){debugError = record}}
+            sCtx <- contextNew ss sParams'
+            -- no ClientHello comes
+            r <- timeout 5000000 (handshakeWith sCtx =<< lateBy 100000)
+            r `shouldBe` Just (Left ())
+            readTVarIO errors `shouldReturn` []
+            -- EOF rather than a timeout, which Windows cannot take for a receive
+            N.close ss
+            timeout 5000000 (NB.recv cs 1024) `shouldReturn` Just ""
+
     it "sendDataWith gives up at once without sending" $
         withPair $ \(cCtx, _) (sCtx, _) -> do
             timeout 5000000 (sendDataWith sCtx "abc" (return ())) `shouldReturn` Just (Left ())

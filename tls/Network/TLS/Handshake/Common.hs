@@ -77,7 +77,21 @@ handshakeFailed :: TLSError -> IO ()
 handshakeFailed err = E.throwIO $ HandshakeFailed err
 
 handleException :: Context -> IO () -> IO ()
-handleException ctx f = catchException f $ \exception -> do
+handleException ctx f = catchException f $ \exception ->
+    if givenUp exception
+        then do
+            -- not a failure: no alert, and the caller answers 'Left'
+            setEstablished ctx NotEstablished
+            setEOF ctx
+            E.throwIO exception
+        else handleFailure ctx exception
+  where
+    givenUp e =
+        isJust (E.fromException e :: Maybe GaveUp)
+            || E.fromException e == Just gaveUpSending
+
+handleFailure :: Context -> E.SomeException -> IO ()
+handleFailure ctx exception = do
     debugError (ctxDebug ctx) $ show exception
     -- If the error was an Uncontextualized TLSException, we replace the
     -- context with HandshakeFailed. If it's anything else, we convert
