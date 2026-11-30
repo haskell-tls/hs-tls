@@ -39,6 +39,7 @@ module Network.TLS.Core (
 ) where
 
 import Control.Concurrent (forkIO)
+import GHC.Conc (labelThread)
 import Control.Concurrent.STM
 import qualified Control.Exception as E
 import Control.Monad.State.Strict
@@ -149,12 +150,15 @@ failedAfter given e
     | isJust (E.fromException @E.SomeAsyncException e) = E.throwIO e
     | otherwise = given >>= maybe (E.throwIO e) (return . Left)
 
+-- QUIC reports such a failure with CONNECTION_CLOSE, not with a record.
 authFailureExpected :: Context -> IO Bool
-authFailureExpected ctx = do
-    role <- usingState_ ctx getRole
-    tls13 <- tls13orLater ctx
-    sentClientCert <- tls13stSentClientCert <$> getTLS13State ctx
-    return $ role == ClientRole && tls13 && sentClientCert
+authFailureExpected ctx
+    | ctxQUICMode ctx = return False
+    | otherwise = do
+        role <- usingState_ ctx getRole
+        tls13 <- tls13orLater ctx
+        sentClientCert <- tls13stSentClientCert <$> getTLS13State ctx
+        return $ role == ClientRole && tls13 && sentClientCert
 
 -- | Waiting 'rtt' for an alert of client authentication failure, or until
 -- the 'STM' action succeeds.  Only the wait is bounded: the receive goes
@@ -176,7 +180,7 @@ waitAuthFailure ctx giveUp = do
     -- finish; its outcome is left in 'tls13stPendingRecv' for that
     -- receive to pick up.
     done <- newEmptyTMVarIO
-    void $ forkIO $ withReadLock ctx $ do
+    tid <- forkIO $ withReadLock ctx $ do
         r <- E.try $ recvData13 ctx
         modifyTLS13State ctx $ \st ->
             st
@@ -185,6 +189,7 @@ waitAuthFailure ctx giveUp = do
                     Left err -> PendingRecvError err
                 }
         atomically $ putTMVar done ()
+    labelThread tid "tls: receiving an alert after the handshake"
     late <- registerDelay rtt
     arrived <-
         atomically $

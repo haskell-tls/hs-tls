@@ -16,6 +16,7 @@ module Network.TLS.SessionManager.Expiring (
 
 import Control.Concurrent (forkIO, threadDelay)
 import Data.IORef
+import GHC.Conc (labelThread)
 import Data.OrdPSQ (OrdPSQ)
 import qualified Data.OrdPSQ as Q
 import System.Mem.Weak (Weak, deRefWeak)
@@ -107,7 +108,9 @@ after us action
 
 -- Without the timer manager, a thread lives while the timer is armed.
 afterThread :: Int -> IO () -> IO ()
-afterThread us action = void $ forkIO $ threadDelay us >> action
+afterThread us action = do
+    tid <- forkIO $ threadDelay us >> action
+    labelThread tid "tls-session-manager: pruning timer"
 
 -- | The number of the entries, including expired ones not pruned yet.
 expiringSize :: Expiring k v -> IO Int
