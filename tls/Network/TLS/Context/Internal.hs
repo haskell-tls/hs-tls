@@ -26,6 +26,10 @@ module Network.TLS.Context.Internal (
     gaveUpSending,
     withRxGiveUp,
     withTxGiveUp,
+    getRTT,
+    lastSendBound,
+    sendLast,
+    sendLastLocked,
     RoleParams (..),
     ctxEOF,
     ctxCloseNotify,
@@ -353,6 +357,43 @@ defaultTLS13State =
 
 getTLS13State :: Context -> IO TLS13State
 getTLS13State Context{..} = readIORef ctxTLS13State
+
+rttFactor :: Int
+rttFactor = 3
+
+-- | An upper bound of the RTT measured in the handshake, which sets how
+-- long to wait for the peer.
+maxWaitRTT :: Millisecond
+maxWaitRTT = 1000
+
+-- | Three times the RTT, capped, in microseconds.
+getRTT :: Context -> IO Int
+getRTT ctx = do
+    rtt <- tls13stRTT <$> getTLS13State ctx
+    let rtt' = max 10 $ fromIntegral $ min maxWaitRTT rtt
+    return (rtt' * rttFactor * 1000) -- ms to us
+
+-- | How long a last send, close_notify or a fatal alert, may take: a
+-- second, or 'getRTT' if longer.
+lastSendBound :: Context -> IO (STM ())
+lastSendBound ctx = do
+    rtt <- getRTT ctx
+    late <- registerDelay $ max 1000000 rtt
+    return $ readTVar late >>= check
+
+-- | A last send, taking the write lock, within 'lastSendBound'.  Given up
+-- on, it throws 'gaveUpSending' if it had begun, and does nothing if not.
+sendLast :: Context -> IO () -> IO ()
+sendLast ctx send = do
+    late <- lastSendBound ctx
+    void $ withWriteLockGivingUp ctx late $ withTxGiveUp ctx late send
+
+-- | 'sendLast' with the write lock held already.
+sendLastLocked :: Context -> IO () -> IO ()
+sendLastLocked ctx send = do
+    late <- lastSendBound ctx
+    old <- readIORef $ ctxTxGiveUp ctx
+    withTxGiveUp ctx (maybe late (late `orElse`) old) send
 
 modifyTLS13State :: Context -> (TLS13State -> TLS13State) -> IO ()
 modifyTLS13State Context{..} f = atomicModifyIORef' ctxTLS13State $ \st -> (f st, ())

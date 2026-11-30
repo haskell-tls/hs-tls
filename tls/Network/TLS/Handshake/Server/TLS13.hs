@@ -412,7 +412,7 @@ terminate ctx err = do
     let (level, desc) = errorToAlert err
         reason = errorToAlertMessage err
         send = sendPacket13 ctx . Alert13
-    withWriteLock ctx $ catchException (send [(level, desc)]) (\_ -> return ())
+    catchException (sendLast ctx $ send [(level, desc)]) (\_ -> return ())
     setEOF ctx
     E.throwIO $ Terminated False reason err
 
@@ -427,10 +427,9 @@ handleEx ctx f = catchException f $ \exception -> do
     let tlserror = case E.fromException exception of
             Just e | Uncontextualized e' <- e -> e'
             _ -> Error_Misc (show exception)
-    withWriteLock ctx $
-        catchException
-            (sendPacket13 ctx $ Alert13 [errorToAlert tlserror])
-            (\_ -> return ())
+    catchException
+        (sendLast ctx $ sendPacket13 ctx $ Alert13 [errorToAlert tlserror])
+        (\_ -> return ())
     setEOF ctx
     E.throwIO $ PostHandshake tlserror
 

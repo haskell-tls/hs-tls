@@ -143,6 +143,18 @@ spec = describe "giving up" $ do
                 r' <- timeout 5000000 $ E.try @TLSException $ recvData sCtx
                 fmap isLeft r' `shouldBe` Just True
 
+    it "a fatal alert is given up on, waiting for another writer" $
+        withPair $ \(_, cs) (sCtx, _) ->
+            withAsync (sendData sCtx big) $ \_ -> do
+                waitReading
+                -- application data whose tag cannot be right
+                NB.sendAll cs $ B.pack ([23, 3, 3, 0, 32] ++ replicate 32 0)
+                t0 <- getMonotonicTime
+                r <- timeout 5000000 $ E.try @TLSException $ recvData sCtx
+                t1 <- getMonotonicTime
+                fmap isLeft r `shouldBe` Just True
+                (t1 - t0) `shouldSatisfy` (< 3)
+
     it "byeWith gives up sooner than bye" $
         withPair $ \_ (sCtx, _) ->
             withAsync (sendData sCtx big) $ \_ -> do
