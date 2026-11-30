@@ -40,6 +40,8 @@
   [#696](https://github.com/haskell-tls/hs-tls/pull/696)
 * Bound the send of a fatal alert.
   [#697](https://github.com/haskell-tls/hs-tls/pull/697)
+* Take a give-up for no error in a handshake.
+  [#698](https://github.com/haskell-tls/hs-tls/pull/698)
 
 ## Version 2.6.4
 
