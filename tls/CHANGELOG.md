@@ -38,6 +38,8 @@
   [#695](https://github.com/haskell-tls/hs-tls/pull/695)
 * Send no pending flight after an asynchronous exception.
   [#696](https://github.com/haskell-tls/hs-tls/pull/696)
+* Bound the send of a fatal alert.
+  [#697](https://github.com/haskell-tls/hs-tls/pull/697)
 
 ## Version 2.6.4
 
