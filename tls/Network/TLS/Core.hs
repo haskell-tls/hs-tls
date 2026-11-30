@@ -53,6 +53,7 @@ import Network.TLS.Context.Internal (
     GaveUp (..),
     GiveUp (..),
     PHAResult (..),
+    RoleParams (..),
     ctxTxBroken,
     gaveUpSending,
     incrementTLS13KeyUpdateCount,
@@ -452,6 +453,36 @@ updateKeyWith ctx way giveUp = liftIO $ do
     send = sendKeyUpdate ctx $ case way of
         OneWay -> UpdateNotRequested
         TwoWay -> UpdateRequested
+
+-- | 'requestCertificateAsync' which gives up once the 'STM' action
+-- succeeds: while waiting for the write lock, while sending the request
+-- and while waiting for the result.  Given up on before the request is
+-- sent, 'Left' comes at once and the context can still be used; while
+-- sending it, later sends throw.  The returned action blocks until the
+-- result is known or the give-up fires; a known result wins.  Once fired,
+-- the give-up stays fired.  Server only.
+--
+-- @since 2.7.0
+requestCertificateAsyncWith
+    :: Context -> STM a -> IO (Either a (IO (Either a PHAResult)))
+requestCertificateAsyncWith ctx giveUp = do
+    checkValid ctx
+    fired <- newTVarIO Nothing
+    let giveUp' =
+            (readTVar fired >>= maybe retry return)
+                `orElse` (giveUp >>= \a -> writeTVar fired (Just a) >> return a)
+        wait result = atomically $ (Right <$> result) `orElse` (Left <$> giveUp')
+        request = doRequestCertificateAsync_ (ctxRoleParams ctx) ctx
+    early <- atomically $ (Just <$> giveUp') `orElse` return Nothing
+    case early of
+        Just a -> return $ Left a
+        Nothing ->
+            fmap wait
+                <$> withWriteLockGivingUp ctx giveUp' (withTxGiveUp ctx (void giveUp') request)
+                    `E.catch` \e ->
+                        if e == gaveUpSending
+                            then readTVarIO fired >>= maybe (E.throwIO e) (return . Left)
+                            else E.throwIO e
 
 sendDataLocked :: Context -> Bool -> L.ByteString -> IO ()
 sendDataLocked ctx tls13 dataToSend = do
