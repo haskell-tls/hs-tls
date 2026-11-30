@@ -88,7 +88,7 @@ options =
         (ReqArg (\file o -> o{optKeyLogFile = Just file}) "<file>")
         "a file to store negotiated secrets"
     , Option
-        ['G']
+        ['g']
         ["groups"]
         (ReqArg (\gs o -> o{optGroups = Just $ readGroups gs}) "<groups>")
         "groups for key exchange"
@@ -103,7 +103,7 @@ options =
         (ReqArg (\fl o -> o{optKeyFile = fl}) "<file>")
         "key file"
     , Option
-        ['A']
+        ['t']
         ["trusted-anchor"]
         (ReqArg (\fl o -> o{optTrustedAnchor = Just fl}) "<file>")
         "trusted anchor file"
@@ -170,7 +170,7 @@ main = do
             -- excluding FFDHE8192 for retry
             | otherwise = FFDHE8192 `delete` supportedGroups defaultSupported
         -- A TLS 1.3 server picks a group from supportedGroupsTLS13, so the
-        -- groups given with -G go there too.  Without -G, the default
+        -- groups given with -g go there too.  Without -g, the default
         -- preference stands.
         groupsTLS13 = maybe (supportedGroupsTLS13 defaultSupported) (: []) optGroups
     when (null groups) $ do

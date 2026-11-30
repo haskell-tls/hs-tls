@@ -101,7 +101,7 @@ options =
         (ReqArg (\file o -> o{optKeyLogFile = Just file}) "<file>")
         "a file to store negotiated secrets"
     , Option
-        ['G']
+        ['g']
         ["groups"]
         (ReqArg (\gs o -> o{optGroups = readGroups gs}) "<groups>")
         "specify groups"
@@ -171,12 +171,12 @@ options =
         (NoArg (\o -> o{optIPv6Only = True, optIPv4Only = False}))
         "IPv6 only"
     , Option
-        ['A']
+        ['t']
         ["trusted-anchor"]
         (ReqArg (\fl o -> o{optTrustedAnchor = Just fl}) "<file>")
         "trusted anchor file"
     , Option
-        ['t']
+        ['T']
         ["timeout"]
         (ReqArg (\n o -> o{optTimeout = readMaybe n}) "<seconds>")
         "give up on each connection after this (default 30, none with 0)"
