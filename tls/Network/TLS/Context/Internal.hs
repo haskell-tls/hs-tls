@@ -309,6 +309,8 @@ data TLS13State = TLS13State
     }
 
 -- | The result of 'Network.TLS.requestCertificateAsync'.
+--
+-- @since 2.5.0
 data PHAResult
     = -- | The request could not be sent: TLS 1.2, no post_handshake_auth
       -- from the client, or another request pending.

@@ -27,6 +27,8 @@ import System.Clock
 import Network.TLS.SessionManager.Expiring
 
 -- | Configuration for session tickets.
+--
+-- @since 0.0.5
 data Config = Config
     { ticketLifetime :: Int
     -- ^ Ticket lifetime in seconds.  It should match the lifetime the
@@ -38,6 +40,8 @@ data Config = Config
     }
 
 -- | ticketLifetime: 2 hours (7200 seconds), secretKeyInterval: 30 minutes (1800 seconds)
+--
+-- @since 0.0.5
 defaultConfig :: Config
 defaultConfig =
     Config
@@ -46,6 +50,8 @@ defaultConfig =
         }
 
 -- | Creating a session ticket manager.
+--
+-- @since 0.0.5
 newSessionTicketManager :: Config -> IO SessionManager
 newSessionTicketManager Config{..} =
     sessionTicketManager <$> CT.spawnTokenManager conf <*> newUsed
@@ -57,6 +63,11 @@ newSessionTicketManager Config{..} =
             , CT.threadName = "TLS ticket manager"
             }
 
+-- | 'newSessionTicketManager' with an action which stops replacing the
+-- secret keys and forgets the ones made so far, so that the tickets
+-- issued before are refused.
+--
+-- @since 0.0.9
 newSessionTicketManager' :: Config -> IO (SessionManager, IO ())
 newSessionTicketManager' Config{..} = do
     tokenmgr <- CT.spawnTokenManager conf

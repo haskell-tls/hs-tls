@@ -19,6 +19,8 @@ import Network.TLS.Imports
 ----------------------------------------------------------------
 
 -- | Configuration for session managers.
+--
+-- @since 0.0.0.0
 data Config = Config
     { ticketLifetime :: Int
     -- ^ Ticket lifetime in seconds.  It should match 'serverTicketLifetime'
@@ -32,6 +34,8 @@ data Config = Config
     }
 
 -- | ticketLifetime: 2 hours (7200 seconds), pruningDelay: 10 minutes (600 seconds), dbMaxSize: 1000 entries.
+--
+-- @since 0.0.0.0
 defaultConfig :: Config
 defaultConfig =
     Config
@@ -74,6 +78,8 @@ data Use = SingleUse | MultipleUse
 ----------------------------------------------------------------
 
 -- | Creating an in-memory session manager.
+--
+-- @since 0.0.0.0
 newSessionManager :: Config -> IO SessionManager
 newSessionManager conf = do
     db <- newSessions conf

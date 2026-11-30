@@ -157,7 +157,8 @@ authFailureExpected ctx = do
     return $ role == ClientRole && tls13 && sentClientCert
 
 -- | Waiting 'rtt' for an alert of client authentication failure, or until
--- the 'STM' action succeeds.
+-- the 'STM' action succeeds.  Only the wait is bounded: the receive goes
+-- on in a thread of its own until a record arrives or the transport fails.
 waitAuthFailure :: Context -> STM () -> IO ()
 waitAuthFailure ctx giveUp = do
     rtt <- getRTT ctx

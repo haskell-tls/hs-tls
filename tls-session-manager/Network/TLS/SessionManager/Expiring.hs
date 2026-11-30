@@ -4,6 +4,8 @@
 -- managers.  They are pruned on each access, and by a timer of the RTS
 -- while any remains, with no thread of their own.  This module may change
 -- without notice.
+--
+-- @since 0.1.5
 module Network.TLS.SessionManager.Expiring (
     Expiring,
     newExpiring,

@@ -49,6 +49,8 @@ requestCertificate ctx =
 -- record.  It waits as long as the client does not respond, and while
 -- 'Network.TLS.recvData' is not called;
 -- 'Network.TLS.requestCertificateAsyncWith' bounds it.
+--
+-- @since 2.5.0
 requestCertificateAsync :: Context -> IO (Bool -> IO PHAResult)
 requestCertificateAsync ctx = do
     checkValid ctx
