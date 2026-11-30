@@ -26,6 +26,10 @@
   [#687](https://github.com/haskell-tls/hs-tls/pull/687)
 * Client: refuse a non-ASCII host name in SNI.
   [#688](https://github.com/haskell-tls/hs-tls/pull/688)
+* util: common signals, exit codes and options.
+  [#690](https://github.com/haskell-tls/hs-tls/pull/690)
+* util: keep -t and -g, timeout is -T.
+  [#691](https://github.com/haskell-tls/hs-tls/pull/691)
 
 ## Version 2.6.4
 
