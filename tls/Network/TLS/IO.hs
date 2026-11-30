@@ -235,7 +235,9 @@ type Builder b = [b] -> [b]
 -- single flight.  When packets are loaded in the monad, they are logged
 -- immediately, update the context digest and transcript, but actual sending is
 -- deferred.  Packets are sent all at once when the monadic computation ends
--- (normal termination but also if interrupted by an exception).
+-- (normal termination but also if interrupted by a synchronous exception).
+-- An asynchronous exception abandons the connection, so nothing is sent:
+-- the send could hold the exception up against a peer which does not read.
 newtype PacketFlightM b a
     = PacketFlightM (ReaderT (RecordLayer b, IORef (Builder b)) IO a)
     deriving (Functor, Applicative, Monad, MonadFail, MonadIO)
@@ -243,8 +245,13 @@ newtype PacketFlightM b a
 runPacketFlight :: Context -> (forall b. Monoid b => PacketFlightM b a) -> IO a
 runPacketFlight ctx@Context{ctxRecordLayer = recordLayer} (PacketFlightM f) = do
     ref <- newIORef id
-    runReaderT f (recordLayer, ref)
-        `E.finally` sendPendingFlight ctx recordLayer ref
+    r <- runReaderT f (recordLayer, ref) `E.catch` \e -> do
+        unless (isAsync e) $ sendPendingFlight ctx recordLayer ref
+        E.throwIO e
+    sendPendingFlight ctx recordLayer ref
+    return r
+  where
+    isAsync e = isJust (E.fromException e :: Maybe E.SomeAsyncException)
 
 sendPendingFlight
     :: Monoid b => Context -> RecordLayer b -> IORef (Builder b) -> IO ()
