@@ -3659,22 +3659,22 @@ post_handshake_auth_async_bye_read = do
     isFailed _ = False
 
 -- | The waiter gives up while the client has not read the request.  After
--- the response, the known result wins over a give-up which has fired.
+-- the response, the known result wins over the give-up, which has fired.
 post_handshake_auth_async_with :: IO ()
 post_handshake_auth_async_with = do
     params <- generate arbitraryPairParams13
     cred <- generate arbitraryPHACredential
     withPairContext (phaParams True cred params) $ \(cCtx, sCtx) -> do
         concurrently_ (handshake cCtx) (handshake sCtx)
-        wait <- requestCertificateAsyncWith sCtx
         tv <- STM.registerDelay 100000
-        wait (STM.readTVar tv >>= STM.check) `shouldReturn` Left ()
+        Right wait <- requestCertificateAsyncWith sCtx (STM.readTVar tv >>= STM.check)
+        wait `shouldReturn` Left ()
         -- the client answers the request while receiving
         sendData sCtx "response"
         recvDataAssert cCtx "response"
         sendData cCtx "request"
         recvDataAssert sCtx "request"
-        wait (return ()) `shouldReturn` Right (PHAAccepted (fst cred))
+        wait `shouldReturn` Right (PHAAccepted (fst cred))
 
 -- | The client's Finished is held back after its CertificateVerify has been
 -- verified.  Until Finished arrives, the result is pending and the chain is

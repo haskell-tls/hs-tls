@@ -274,9 +274,10 @@ requestCertificateServer sparams ctx = handleEx ctx $ do
 
 -- | The response is processed by 'recvData' as pending actions, so the
 -- application keeps receiving data meanwhile.
+-- The write lock is taken by the caller.
 requestCertificateAsyncServer
     :: ServerParams -> Context -> IO (STM PHAResult)
-requestCertificateAsyncServer sparams ctx = withWriteLock ctx $ do
+requestCertificateAsyncServer sparams ctx = do
     tls13 <- tls13orLater ctx
     supportsPHA <- usingState_ ctx getTLS13ClientSupportsPHA
     established <- ctxEstablished ctx

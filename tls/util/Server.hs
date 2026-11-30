@@ -111,9 +111,12 @@ handleHTML ctx giveUp showRequest ini = do
             putStrLn $
                 "Updating key..."
                     ++ either (const "gave up") (\ok -> if ok then "OK" else "NG") r
+        -- giving up if the client does not respond in 10 seconds
         mcheck <-
             if "GET /secret" `BS.isPrefixOf` bs
-                then Just <$> requestCertificateAsyncWith ctx
+                then do
+                    g <- within giveUp 10
+                    Just . either (return . Left) id <$> requestCertificateAsyncWith ctx g
                 else return Nothing
         when (bs /= "") $ do
             when showRequest $ do
@@ -123,10 +126,8 @@ handleHTML ctx giveUp showRequest ini = do
             ok <- maybe (return True) authenticated mcheck
             when ok $ void $ send ctx giveUp $ CL8.toStrict html
     -- The response is sent only after the authentication.
-    -- giving up if the client does not respond in 10 seconds
     authenticated wait = do
-        g <- within giveUp 10
-        r <- wait g
+        r <- wait
         putStrLn $ "Post handshake authentication..." ++ either (const "gave up") show r
         return $ case r of
             Right (PHAFailed _) -> False
