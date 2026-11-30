@@ -17,6 +17,7 @@ module Common (
     showBytesHex,
     deadline,
     tryExpected,
+    reportingIOErrors,
 ) where
 
 import Control.Concurrent.STM
@@ -28,7 +29,9 @@ import Data.Char (isDigit)
 import Data.X509.CertificateStore
 import Network.TLS hiding (HostName)
 import Network.TLS.Extra.FFDHE
+import System.Environment (getProgName)
 import System.Exit
+import System.IO
 import System.X509
 
 import Imports
@@ -155,3 +158,11 @@ tryExpected action =
         `E.catches` [ E.Handler $ \(e :: TLSException) -> return $ Left $ show e
                     , E.Handler $ \(e :: E.IOException) -> return $ Left $ show e
                     ]
+
+-- | Reporting an 'E.IOException' (a refused connection, a port in use)
+--   in one line, without a backtrace, and exiting with 1.
+reportingIOErrors :: IO a -> IO a
+reportingIOErrors = E.handle $ \e -> do
+    name <- getProgName
+    hPutStrLn stderr $ name ++ ": " ++ show (e :: E.IOException)
+    exitWith $ ExitFailure 1
