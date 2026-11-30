@@ -32,6 +32,8 @@
   [#691](https://github.com/haskell-tls/hs-tls/pull/691)
 * requestCertificateAsyncWith gives up on sending the request too.
   [#693](https://github.com/haskell-tls/hs-tls/pull/693)
+* util: report an IOException in one line.
+  [#694](https://github.com/haskell-tls/hs-tls/pull/694)
 
 ## Version 2.6.4
 
