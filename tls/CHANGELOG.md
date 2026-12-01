@@ -42,6 +42,8 @@
   [#697](https://github.com/haskell-tls/hs-tls/pull/697)
 * Take a give-up for no error in a handshake.
   [#698](https://github.com/haskell-tls/hs-tls/pull/698)
+* util: exit 1 on the second Ctrl-C on Windows.
+  [#700](https://github.com/haskell-tls/hs-tls/pull/700)
 
 ## Version 2.6.4
 
