@@ -18,7 +18,6 @@ import Network.TLS.Handshake.Client.TLS13
 import Network.TLS.Handshake.Common13
 import Network.TLS.Handshake.State
 import Network.TLS.Handshake.State13
-import Network.TLS.IO
 import Network.TLS.Imports
 import Network.TLS.Measurement
 import Network.TLS.Parameters
@@ -171,7 +170,6 @@ helloRetry cparams ctx mparams ver crand groupsSupported groupsSelected = do
         usingHState ctx $ setTLS13HandshakeMode HelloRetryRequest
         clearTxRecordState ctx
         let cparams' = cparams{clientUseEarlyData = False}
-        runPacketFlight ctx $ sendChangeCipherSpec13 ctx
         clientSession <- tls13stSession <$> getTLS13State ctx
         -- RFC 8446 Sec 4.1.2: the second ClientHello MUST be identical
         -- to the first except for the specific listed changes.

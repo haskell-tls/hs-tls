@@ -327,14 +327,17 @@ sendClientSecondFlight13'
     -> IO ()
 sendClientSecondFlight13' cparams ctx choice hkey rtt0accepted eexts = do
     hChSf <- transcriptHash ctx "CH..SF"
-    unless (ctxQUICMode ctx) $
-        runPacketFlight ctx $
-            sendChangeCipherSpec13 ctx
-    when (rtt0accepted && not (ctxQUICMode ctx)) $
-        sendPacket13 ctx (Handshake13 [EndOfEarlyData13] [])
+    mcc <- clientChain cparams ctx
     let clientHandshakeSecret = triClient hkey
-    setTxRecordState ctx usedHash usedCipher clientHandshakeSecret
-    sendClientFlight13 cparams ctx usedHash clientHandshakeSecret
+    -- One write: a second one could wait for the server's delayed ACK of
+    -- the first, longer than the client waits for an alert of failure.
+    runPacketFlight ctx $ do
+        unless (ctxQUICMode ctx) $ do
+            sendChangeCipherSpec13 ctx
+            when rtt0accepted $
+                loadPacket13 ctx (Handshake13 [EndOfEarlyData13] [])
+        liftIO $ setTxRecordState ctx usedHash usedCipher clientHandshakeSecret
+        loadClientFlight13 ctx usedHash clientHandshakeSecret mcc
     appKey <- switchToApplicationSecret hChSf
     let applicationSecret = triBase appKey
     setResumptionSecret applicationSecret
@@ -375,20 +378,31 @@ uncertsig (SignatureAlgorithmsCert a) = Just a
 
 sendClientFlight13
     :: ClientParams -> Context -> Hash -> ClientTrafficSecret a -> IO ()
-sendClientFlight13 cparams ctx usedHash (ClientTrafficSecret baseKey) = do
+sendClientFlight13 cparams ctx usedHash secret = do
     mcc <- clientChain cparams ctx
-    runPacketFlight ctx $ do
-        case mcc of
-            Nothing -> return ()
-            Just cc -> do
-                reqtoken <- usingHState ctx getCertReqToken
-                certComp <- usingHState ctx getTLS13CertComp
-                loadClientData13 cc reqtoken certComp
-        rawFinished <- makeFinished ctx usedHash baseKey
-        loadPacket13 ctx $ Handshake13 [rawFinished] []
+    runPacketFlight ctx $ loadClientFlight13 ctx usedHash secret mcc
+
+-- | Certificate, CertificateVerify if any, and Finished.
+loadClientFlight13
+    :: Monoid b
+    => Context
+    -> Hash
+    -> ClientTrafficSecret a
+    -> Maybe CertificateChain
+    -> PacketFlightM b ()
+loadClientFlight13 ctx usedHash (ClientTrafficSecret baseKey) mcc = do
+    case mcc of
+        Nothing -> return ()
+        Just cc -> do
+            reqtoken <- usingHState ctx getCertReqToken
+            certComp <- usingHState ctx getTLS13CertComp
+            loadClientData13 cc reqtoken certComp
+    rawFinished <- makeFinished ctx usedHash baseKey
+    loadPacket13 ctx $ Handshake13 [rawFinished] []
     when (isJust mcc) $
-        modifyTLS13State ctx $
-            \st -> st{tls13stSentClientCert = True}
+        liftIO $
+            modifyTLS13State ctx $
+                \st -> st{tls13stSentClientCert = True}
   where
     loadClientData13 chain (Just token) certComp = do
         let (CertificateChain certs) = chain
