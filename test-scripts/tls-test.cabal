@@ -28,9 +28,10 @@ executable TestClient
         data-default >=0.8,
         directory,
         random,
-        async,
         unix,
         process,
+        stm,
+        time-manager >=0.5.3,
         utf8-string,
         tls
 

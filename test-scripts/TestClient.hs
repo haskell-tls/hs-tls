@@ -10,13 +10,12 @@ import System.Exit
 import System.Timeout
 import System.Directory
 import System.Random
-import Text.Printf
-import Control.Applicative
 import Control.Monad
-import Control.Concurrent.Async
 import Control.Concurrent.MVar
 import Control.Concurrent
+import Control.Concurrent.STM
 import Control.Exception
+import qualified System.ThreadManager as T
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
@@ -40,11 +39,19 @@ data CertValidation = NoCertValidation | CertValidation
 -- 10 seconds
 timeoutSeconds = 15 * 1000000
 
-forkWait :: IO a -> IO (IO a)
-forkWait a = do
-  res <- newEmptyMVar
-  _ <- mask $ \restore -> forkIO $ try (restore a) >>= putMVar res
-  return (takeMVar res >>= either (\ex -> throwIO (ex :: SomeException)) return)
+-- | Like 'mapConcurrently' of async: the first failure is thrown, and the
+-- threads still running are killed by the manager.
+mapConcurrentlyManaged :: (a -> IO b) -> [a] -> IO [b]
+mapConcurrentlyManaged f xs = T.withThreadManager 1000000 $ \mgr -> do
+    ms <- mapM (T.forkManagedResult mgr "TestClient" . f) xs
+    r <- atomically $ do
+        rs <- mapM T.pollManagedSTM ms
+        case ([e | Just (Left e) <- rs], [x | Just (Right x) <- rs]) of
+            (e : _, _) -> return $ Left e
+            ([], done)
+                | length done == length ms -> return $ Right done
+                | otherwise -> retry
+    either throwIO return r
 
 -- | Like 'System.Process.readProcessWithExitCode', but using 'ByteString'
 readProcessWithExitCodeBinary
@@ -59,13 +66,14 @@ readProcessWithExitCodeBinary cmd args input = mask $ \restore -> do
                                        std_err = CreatePipe }
     flip onException
       (do hClose inh; hClose outh; hClose errh;
-          terminateProcess pid; waitForProcess pid) $ restore $ do
+          terminateProcess pid; waitForProcess pid) $ restore $
+      T.withThreadManager 1000000 $ \mgr -> do
 
       -- fork off a thread to start consuming stdout
-      waitOut <- forkWait $ B.hGetContents outh
+      waitOut <- T.waitManaged <$> T.forkManagedResult mgr "stdout" (B.hGetContents outh)
 
       -- fork off a thread to start consuming stderr
-      waitErr <- forkWait $ B.hGetContents errh
+      waitErr <- T.waitManaged <$> T.forkManagedResult mgr "stderr" (B.hGetContents errh)
 
       -- now write and flush any input
       unless (B.null input) $ do B.hPutStr inh input; hFlush inh
@@ -182,7 +190,7 @@ wrapResult name f = do
     r <- timeout timeoutSeconds f
     case r of
         Just (ExitSuccess, out, err)   -> return $ Success name (UTF8.toString (out `B.append` err))
-        Just (ExitFailure r, out, err) -> return $ Failure $ FailStatus name r (UTF8.toString out) (UTF8.toString err)
+        Just (ExitFailure ec, out, err) -> return $ Failure $ FailStatus name ec (UTF8.toString out) (UTF8.toString err)
         Nothing                        -> return $ Timeout name
 
 test :: String -> Option -> [IO Result]
@@ -212,16 +220,14 @@ pad n s
     | length s >= n = s
     | otherwise     = s ++ replicate (n - length s) ' '
 
-printIndented txt = mapM_ (putStrLn . ("  " ++)) $ lines txt
-
-runAgainstServices logFile pid l = do
+runAgainstServices logFile _pid l = do
     term <- newMVar ()
     let withTerm f = withMVar term $ \() -> f
-    mapConcurrently (runGroup withTerm) l
+    mapConcurrentlyManaged (runGroup withTerm) l
   where
     runGroup :: (IO () -> IO ()) -> (String, Option) -> IO ()
     runGroup withTerm (url, opt) = do
-        r <- mapConcurrently id $ test url opt
+        r <- mapConcurrentlyManaged id $ test url opt
         let (success, skipped, errs) = toStats r
         withTerm $
             if null errs
@@ -268,29 +274,28 @@ runLocal logFile pid = do
     unless (null haveFailed) exitFailure
   where
     -- running between port 14000 and 16901
-    pidToPort pid = 14000 + (fromIntegral pid `mod` 2901)
+    pidToPort p = 14000 + (fromIntegral p `mod` 2901)
 
     runOne (ver,ccert,useDhe,serverCert)
       | not useDhe && credGetType serverCert == "DSA" =
         putRow hdr "SKIPPED" >> return True
-      | otherwise = do
+      | otherwise = T.withThreadManager 1000000 $ \mgr -> do
         --putStrLn hdr
-        opensslResult <- newEmptyMVar
-        r <- randomIO
-        let readyFile = "openssl-server-" ++ show pid ++ "-" ++ show (r :: Int) ++ ".ready"
+        n <- randomIO
+        let readyFile = "openssl-server-" ++ show pid ++ "-" ++ show (n :: Int) ++ ".ready"
         removeSafe readyFile
 
-        _ <- forkIO $ do
+        opensslResult <- T.forkManagedResult mgr "openssl" $ do
             let useClientCert = isJust ccert
-            r <- wrapResult "openssl" (opensslServer readyFile (pidToPort pid) (credGetCert serverCert) (credGetKey serverCert) ver useClientCert useDhe)
-            putMVar opensslResult r
-            case r of
+            res <- wrapResult "openssl" (opensslServer readyFile (pidToPort pid) (credGetCert serverCert) (credGetKey serverCert) ver useClientCert useDhe)
+            case res of
                 Success _ _ -> return ()
-                _           -> putStrLn ("openssl finished: " ++ showResultStatus r)
-        untilFileExist 0 readyFile
+                _           -> putStrLn ("openssl finished: " ++ showResultStatus res)
+            return res
+        untilFileExist (0 :: Int) readyFile
 
         r  <- wrapResult "simpleclient" (simpleClient (pidToPort pid) "localhost" Nothing ver NoCertValidation ccert)
-        r2 <- readMVar opensslResult
+        r2 <- T.waitManaged opensslResult
 
         removeSafe readyFile
         case r of
@@ -303,8 +308,8 @@ main = do
     args <- getArgs
     pid <- getProcessID
     let (logFile, doLocal) = case args of
-                    []    -> ("TestClient." ++ show (fromIntegral pid) ++ ".log", False)
-                    ["with-local"] -> ("TestClient." ++ show (fromIntegral pid) ++ ".log", True)
+                    []    -> ("TestClient." ++ show (fromIntegral pid :: Int) ++ ".log", False)
+                    ["with-local"] -> ("TestClient." ++ show (fromIntegral pid :: Int) ++ ".log", True)
                     ("with-local":x:_) -> (x, True)
                     (x:_) -> (x, False)
 
