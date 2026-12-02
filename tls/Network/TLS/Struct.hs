@@ -275,6 +275,9 @@ instance Show Session where
 {-# DEPRECATED FinishedData "use VerifyData" #-}
 type FinishedData = ByteString
 
+-- | The verify_data of a Finished message.
+--
+-- Exported from "Network.TLS" since 2.6.5.
 newtype VerifyData = VerifyData ByteString deriving (Eq)
 instance Show VerifyData where
     show (VerifyData bs) = showBytesHex bs
