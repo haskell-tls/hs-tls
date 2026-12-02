@@ -286,6 +286,7 @@ module Network.TLS (
     getTLSServerEndPoint,
     getFinished,
     getPeerFinished,
+    VerifyData (..),
 
     -- ** Modifying hooks in context
     Hooks,
@@ -386,6 +387,7 @@ import Network.TLS.Struct (
     ServerRandom (..),
     TLSError (..),
     TLSException (..),
+    VerifyData (..),
     signatureSchemesForTLS13,
     supportedSignatureSchemes,
  )

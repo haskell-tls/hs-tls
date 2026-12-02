@@ -48,6 +48,7 @@
   [#703](https://github.com/haskell-tls/hs-tls/pull/703)
 * Send TLS 1.3 ChangeCipherSpec of the client in one write with the next message.
   [#704](https://github.com/haskell-tls/hs-tls/pull/704)
+* Export VerifyData, which getFinished and getPeerFinished return.
 
 ## Version 2.6.4
 

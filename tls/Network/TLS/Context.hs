@@ -269,13 +269,13 @@ contextHookSetLogging :: Context -> Logging -> IO ()
 contextHookSetLogging context loggingCallbacks =
     contextModifyHooks context (\hooks -> hooks{hookLogging = loggingCallbacks})
 
-{-# DEPRECATED getFinished "Use getTLSUnique instead" #-}
+{-# DEPRECATED getFinished "Use getTLSUnique (TLS 1.2) or getTLSExporter (TLS 1.3) for channel binding" #-}
 
 -- | Getting TLS Finished sent to peer.
 getFinished :: Context -> IO (Maybe VerifyData)
 getFinished ctx = usingState_ ctx getMyVerifyData
 
-{-# DEPRECATED getPeerFinished "Use getTLSUnique instead" #-}
+{-# DEPRECATED getPeerFinished "Use getTLSUnique (TLS 1.2) or getTLSExporter (TLS 1.3) for channel binding" #-}
 
 -- | Getting TLS Finished received from peer.
 getPeerFinished :: Context -> IO (Maybe VerifyData)
