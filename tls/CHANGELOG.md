@@ -49,6 +49,8 @@
 * Send TLS 1.3 ChangeCipherSpec of the client in one write with the next message.
   [#704](https://github.com/haskell-tls/hs-tls/pull/704)
 * Export VerifyData, which getFinished and getPeerFinished return.
+* TestClient: run threads with ThreadManager instead of async.
+  [#706](https://github.com/haskell-tls/hs-tls/pull/706)
 
 ## Version 2.6.4
 
