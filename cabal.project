@@ -5,6 +5,13 @@ packages:
   debug
   test-scripts
 
+-- time-manager 0.5.3 (forkManagedResult) is not released yet.
+source-repository-package
+  type: git
+  location: https://github.com/kazu-yamamoto/wai.git
+  tag: efdf132a603816a6051e565f87d36231015766bb
+  subdir: time-manager
+
 test-show-details: direct
 
 tests: True
