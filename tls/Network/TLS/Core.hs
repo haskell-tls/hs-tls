@@ -536,7 +536,7 @@ recvData :: MonadIO m => Context -> m ByteString
 recvData ctx = liftIO $ do
     tls13 <- tls13orLater ctx
     withReadLock ctx $ do
-        checkValid ctx
+        checkValidOrPending ctx
         -- We protect with a read lock both reception and processing of the
         -- packet, because don't want another thread to receive a new packet
         -- before this one has been fully processed.
@@ -563,10 +563,20 @@ recvDataWith ctx giveUp = liftIO $ do
     tls13 <- tls13orLater ctx
     (giveUp', given) <- recording giveUp
     r <- E.try $ withReadLockGivingUp ctx giveUp $ do
-        checkValid ctx
+        checkValidOrPending ctx
         withRxGiveUp ctx (GiveUp giveUp' giveUp') $
             if tls13 then recvData13 ctx else recvData12 ctx
     either (failedAfter given) return r
+
+-- | 'checkValid', except that an error of the receive in the thread of
+-- 'waitAuthFailure', such as an alert which also set EOF, is left for
+-- 'recvData13' to throw.
+checkValidOrPending :: Context -> IO ()
+checkValidOrPending ctx = do
+    pending <- tls13stPendingRecv <$> getTLS13State ctx
+    case pending of
+        PendingRecvError _ -> return ()
+        _ -> checkValid ctx
 
 recvData12 :: Context -> IO ByteString
 recvData12 ctx = do

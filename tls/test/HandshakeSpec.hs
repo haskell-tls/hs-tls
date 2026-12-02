@@ -182,6 +182,8 @@ spec = do
         it "refuses a custom DH prime outside the bounds of its size" $
             handshake_dh_prime_size
         prop "can receive client authentication failure" handshake_client_auth_fail
+        it "reports a late TLS 1.3 client authentication failure on receive" $
+            handshake13_client_auth_late_fail
         it "accepts an empty TLS 1.2 client certificate when the hook does" $
             handshake_client_auth_empty TLS12
         it "accepts an empty TLS 1.3 client certificate when the hook does" $
@@ -2008,6 +2010,42 @@ handshake_client_auth_fail (clientParam, serverParam) = do
     runTLSFailure (clientParam', serverParam') handshake handshake
   where
     validateChain _ _ = return (CertificateUsageReject CertificateRejectUnknownCA)
+
+-- The rejection arrives after the client has stopped waiting for it, so
+-- the client's handshake succeeds and the next receive gets the alert.
+handshake13_client_auth_late_fail :: IO ()
+handshake13_client_auth_late_fail = do
+    let cipher = cipher13_AES_128_GCM_SHA256
+    (clientParam, serverParam) <-
+        generate $
+            arbitraryPairParamsWithVersionsAndCiphers
+                ([TLS13], [TLS13])
+                ([cipher], [cipher])
+    cred <- generate $ arbitraryClientCredential TLS13
+    let clientParam' =
+            clientParam
+                { clientHooks =
+                    (clientHooks clientParam)
+                        { onCertificateRequest = \_ -> return $ Just cred
+                        }
+                }
+        serverParam' =
+            serverParam
+                { serverWantClientCert = True
+                , serverHooks =
+                    (serverHooks serverParam)
+                        { onClientCertificate = \_ -> do
+                            threadDelay 300000
+                            return (CertificateUsageReject CertificateRejectUnknownCA)
+                        }
+                }
+    withPairContext (clientParam', serverParam') $ \(cCtx, sCtx) ->
+        withAsync (E.try (handshake sCtx) :: IO (Either TLSException ())) $ \_ -> do
+            timeout 5000000 (handshake cCtx) `shouldReturn` Just ()
+            r <- timeout 5000000 $ E.try $ recvData cCtx
+            case r of
+                Just (Left (Terminated _ _ (Error_Protocol _ UnknownCa))) -> return ()
+                _ -> expectationFailure $ "unexpected: " ++ show r
 
 --------------------------------------------------------------
 
