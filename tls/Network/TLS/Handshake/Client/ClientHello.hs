@@ -9,6 +9,7 @@ module Network.TLS.Handshake.Client.ClientHello (
 ) where
 
 import qualified Control.Exception as E
+import Control.Monad.IO.Class (liftIO)
 import Crypto.HPKE hiding (CipherText, PlainText)
 import Data.ByteArray (convert)
 import qualified Data.ByteArray as BA
@@ -167,10 +168,15 @@ sendClientHello' cparams ctx Groups{..} crand (pskInfo, rtt0info, rtt0) = do
                 -- encodeUpdateTranscriptHash12
                 usingHState ctx $ setClientHello ch0 []
                 return ch0
-    sendPacket12 ctx $ Handshake [ClientHello ch] []
-    mEarlySecInfo <- case rtt0info of
-        Nothing -> return Nothing
-        Just info -> Just <$> getEarlySecretInfo info
+    -- One write with ChangeCipherSpec: a second one could wait for the
+    -- server's delayed ACK of the first.
+    mEarlySecInfo <- runPacketFlight ctx $ do
+        -- After HelloRetryRequest, it precedes the second ClientHello.
+        when (hrr && not (ctxQUICMode ctx)) $ sendChangeCipherSpec13 ctx
+        loadPacket12 ctx $ Handshake [ClientHello ch] []
+        case rtt0info of
+            Nothing -> return Nothing
+            Just info -> Just <$> getEarlySecretInfo info
     unless hrr $ contextSync ctx $ SendClientHello mEarlySecInfo
     let sentExtensions = map (\(ExtensionRaw i _) -> i) extensions
     modifyTLS13State ctx $ \st -> st{tls13stSentExtensions = sentExtensions}
@@ -383,12 +389,13 @@ sendClientHello' cparams ctx Groups{..} crand (pskInfo, rtt0info, rtt0) = do
             usedHash = cHash choice
         -- Early data is protected with the first PSK.
         earlySecret : _ <- usingHState ctx getTLS13EarlySecrets
-        earlyKey <- calculateEarlySecret ctx choice (Right earlySecret)
+        earlyKey <- liftIO $ calculateEarlySecret ctx choice (Right earlySecret)
         let clientEarlySecret = pairClient earlyKey
         unless (ctxQUICMode ctx) $ do
-            runPacketFlight ctx $ sendChangeCipherSpec13 ctx
-            setTxRecordState ctx usedHash usedCipher clientEarlySecret
-            setEstablished ctx EarlyDataSending
+            sendChangeCipherSpec13 ctx
+            liftIO $ do
+                setTxRecordState ctx usedHash usedCipher clientEarlySecret
+                setEstablished ctx EarlyDataSending
         -- We set RTT0Sent even in quicMode
         usingHState ctx $ setTLS13RTT0Status RTT0Sent
         return $ EarlySecretInfo usedCipher clientEarlySecret
