@@ -1,5 +1,14 @@
 # Change log for "tls"
 
+## Version 2.6.5
+
+* Throw a late alert of client authentication failure on the next receive.
+  [#703](https://github.com/haskell-tls/hs-tls/pull/703)
+* Send TLS 1.3 ChangeCipherSpec of the client in one write with the next message.
+  [#704](https://github.com/haskell-tls/hs-tls/pull/704)
+* Export VerifyData, which getFinished and getPeerFinished return.
+  [#705](https://github.com/haskell-tls/hs-tls/pull/705)
+
 ## Version 2.6.4
 
 * An interrupted receive breaks the receive side and wakes PHA waiters.
