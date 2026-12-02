@@ -487,6 +487,8 @@ spec = do
                 [P256]
         it "rejects a two-byte TLS 1.3 ChangeCipherSpec" $
             malformed_ccs_unexpected TLS13 cipher13_AES_128_GCM_SHA256 [X25519] [X25519]
+        it "sends ChangeCipherSpec of TLS 1.3 with the next message" $
+            handshake13_ccs_not_alone
         it "rejects a two-byte TLS 1.3 ChangeCipherSpec after HelloRetryRequest" $
             malformed_ccs_unexpected
                 TLS13
@@ -2942,6 +2944,65 @@ handshake13_0rtt (CSP13 (cli, srv)) = do
             params2 = (pc{clientUseEarlyData = True}, ps)
 
         runTLS0RTT params2 RTT0 earlyData
+
+-- A ChangeCipherSpec written alone makes the next write wait for the
+-- peer's delayed ACK.  The client sends it after HelloRetryRequest, with
+-- its certificate, and with early data.
+handshake13_ccs_not_alone :: IO ()
+handshake13_ccs_not_alone = do
+    (cli, srv) <- generate arbitraryPairParams13
+    cred <- generate $ arbitraryClientCredential TLS13
+    let cliSupported =
+            defaultSupported
+                { supportedCiphers = [cipher13_AES_128_GCM_SHA256]
+                , supportedGroups = [P256, X25519]
+                }
+        svrSupported =
+            defaultSupported
+                { supportedCiphers = [cipher13_AES_128_GCM_SHA256]
+                , supportedGroups = [X25519]
+                , supportedGroupsTLS13 = [[X25519]]
+                }
+        params0 =
+            ( cli
+                { clientSupported = cliSupported
+                , clientHooks =
+                    (clientHooks cli){onCertificateRequest = \_ -> return $ Just cred}
+                }
+            , srv
+                { serverSupported = svrSupported
+                , serverWantClientCert = True
+                , serverHooks =
+                    (serverHooks srv)
+                        { onClientCertificate = \_ -> return CertificateUsageAccept
+                        }
+                , serverEarlyDataSize = 2048
+                }
+            )
+    sessionRefs <- twoSessionRefs
+    let params = setPairParamsSessionManagers (twoSessionManagers sessionRefs) params0
+    sent1 <- recordingClientSends params $ \(cCtx, sCtx) -> do
+        concurrently_ (handshake cCtx) (handshake sCtx)
+        concurrently_ (sendData sCtx "x") (recvDataAssert cCtx "x")
+        mmode <- (>>= infoTLS13HandshakeMode) <$> contextGetInformation cCtx
+        mmode `shouldBe` Just HelloRetryRequest
+    filter (== ccs) sent1 `shouldBe` []
+    Just sessionParams <- readClientSessionRef sessionRefs
+    let (pc, ps) = setPairParamsSessionResuming sessionParams params
+    sent2 <- recordingClientSends (pc{clientUseEarlyData = True}, ps) $ \(cCtx, sCtx) -> do
+        concurrently_
+            (handshake cCtx >> sendData cCtx "y" >> recvDataAssert cCtx "z")
+            (handshake sCtx >> recvDataAssert sCtx "y" >> sendData sCtx "z")
+        mmode <- (>>= infoTLS13HandshakeMode) <$> contextGetInformation cCtx
+        mmode `shouldBe` Just RTT0
+    filter (== ccs) sent2 `shouldBe` []
+  where
+    ccs = B.pack [20, 3, 3, 0, 1, 1]
+    recordingClientSends params body = do
+        ref <- newIORef []
+        let wrap be = be{backendSend = \bs -> modifyIORef ref (bs :) >> backendSend be bs}
+        _ <- withPairContextWith (wrap, id) params body
+        reverse <$> readIORef ref
 
 handshake13_0rtt_alpn :: IO ()
 handshake13_0rtt_alpn = do

@@ -13,6 +13,7 @@ module Network.TLS.IO (
     -- * Grouping multiple packets in the same flight
     PacketFlightM,
     runPacketFlight,
+    loadPacket12,
     loadPacket13,
 ) where
 
@@ -252,6 +253,13 @@ sendPendingFlight ctx recordLayer ref = do
     build <- readIORef ref
     let bss = build []
     unless (null bss) $ recordSendBytes recordLayer ctx $ mconcat bss
+
+loadPacket12 :: Monoid b => Context -> Packet -> PacketFlightM b ()
+loadPacket12 ctx pkt = PacketFlightM $ do
+    (recordLayer, ref) <- ask
+    liftIO $ do
+        bs <- writePacketBytes12 ctx recordLayer pkt
+        modifyIORef' ref (. (bs :))
 
 loadPacket13 :: Monoid b => Context -> Packet13 -> PacketFlightM b ()
 loadPacket13 ctx pkt = PacketFlightM $ do
