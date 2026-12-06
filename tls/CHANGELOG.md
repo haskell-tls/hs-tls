@@ -51,6 +51,8 @@
 * Export VerifyData, which getFinished and getPeerFinished return.
 * TestClient: run threads with ThreadManager instead of async.
   [#706](https://github.com/haskell-tls/hs-tls/pull/706)
+* Store a NewSessionTicket without taking the write lock.
+  [#707](https://github.com/haskell-tls/hs-tls/pull/707)
 
 ## Version 2.6.4
 
