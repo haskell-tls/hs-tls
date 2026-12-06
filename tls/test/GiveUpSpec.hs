@@ -158,6 +158,17 @@ spec = describe "giving up" $ do
                 r' <- timeout 5000000 $ E.try @TLSException $ recvData sCtx
                 fmap isLeft r' `shouldBe` Just True
 
+    it "recvDataWith stores a NewSessionTicket without waiting for another writer" $
+        withPair $ \(cCtx, _) (sCtx, _) ->
+            withAsync (sendData cCtx big) $ \_ -> do
+                waitReading
+                -- the NewSessionTicket sent after the handshake is unread
+                r <- timeout 5000000 $ E.try @TLSException (recvDataWith cCtx =<< lateBy 100000)
+                r `shouldBe` Just (Right (Left ()))
+                -- given up between records, so the context is usable
+                sendData sCtx "abc"
+                timeout 5000000 (recvData cCtx) `shouldReturn` Just "abc"
+
     it "a fatal alert is given up on, waiting for another writer" $
         withPair $ \(_, cs) (sCtx, _) ->
             withAsync (sendData sCtx big) $ \_ -> do
