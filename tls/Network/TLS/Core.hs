@@ -93,6 +93,7 @@ import Network.TLS.Types (
     Cipher (..),
     HostName,
     Role (..),
+    Second,
  )
 import Network.TLS.Util (catchException, mapChunks_)
 
@@ -688,30 +689,7 @@ recvData13 ctx = do
         unless (role == ClientRole) $ do
             let reason = "Session ticket is allowed for client only"
             terminate13 ctx (Error_Misc reason) AlertLevel_Fatal UnexpectedMessage reason
-        -- This part is similar to handshake code, so protected with
-        -- read+write locks (which is also what we use for all calls to the
-        -- session manager).
-        withWriteLock ctx $ do
-            Just resumptionSecret <- usingHState ctx getTLS13ResumptionSecret
-            (_, usedCipher, _, _) <- getTxRecordState ctx
-            -- mMaxSize is always Just, but anyway
-            let extract (EarlyDataIndication mMaxSize) =
-                    fromMaybe 0 mMaxSize
-            let choice = makeCipherChoice TLS13 usedCipher
-                psk = derivePSK choice resumptionSecret nonce
-                maxSize =
-                    lookupAndDecode
-                        EID_EarlyData
-                        MsgTNewSessionTicket
-                        exts
-                        0
-                        extract
-                life7d = min life 604800 -- 7 days max
-            tinfo <- createTLS13TicketInfo life7d (Right add) Nothing
-            sdata <- getSessionData13 ctx usedCipher tinfo maxSize psk
-            let ticket' = B.copy ticket
-            void $ sessionEstablish (sharedSessionManager $ ctxShared ctx) ticket' sdata
-            modifyTLS13State ctx $ \st -> st{tls13stRecvNST = True}
+        recvNewSessionTicket13 ctx life add nonce ticket exts
         loopHandshake13 hbs
     loopHandshake13 ((KeyUpdate13 mode, _b) : hbs) = do
         checkPHAResponse
@@ -796,31 +774,37 @@ recvHS13 ctx breakLoop = do
         unless (role == ClientRole) $ do
             let reason = "Session ticket is allowed for client only"
             terminate13 ctx (Error_Misc reason) AlertLevel_Fatal UnexpectedMessage reason
-        -- This part is similar to handshake code, so protected with
-        -- read+write locks (which is also what we use for all calls to the
-        -- session manager).
-        withWriteLock ctx $ do
-            Just resumptionSecret <- usingHState ctx getTLS13ResumptionSecret
-            (_, usedCipher, _, _) <- getTxRecordState ctx
-            let choice = makeCipherChoice TLS13 usedCipher
-                psk = derivePSK choice resumptionSecret nonce
-                maxSize =
-                    lookupAndDecode
-                        EID_EarlyData
-                        MsgTNewSessionTicket
-                        exts
-                        0
-                        (\(EarlyDataIndication mms) -> fromJust mms)
-                life7d = min life 604800 -- 7 days max
-            tinfo <- createTLS13TicketInfo life7d (Right add) Nothing
-            sdata <- getSessionData13 ctx usedCipher tinfo maxSize psk
-            let ticket' = B.copy ticket
-            void $ sessionEstablish (sharedSessionManager $ ctxShared ctx) ticket' sdata
-            modifyTLS13State ctx $ \st -> st{tls13stRecvNST = True}
+        recvNewSessionTicket13 ctx life add nonce ticket exts
         loopHandshake13 hbs
     loopHandshake13 (hb : hbs) = do
         popAction ctx hb hbs
         loopHandshake13 hbs
+
+-- | Storing a NewSessionTicket.  Nothing is sent, so the write lock is not
+-- taken: a receive does not wait for a writer here.
+recvNewSessionTicket13
+    :: Context -> Second -> Word32 -> TicketNonce -> ByteString -> [ExtensionRaw] -> IO ()
+recvNewSessionTicket13 ctx life add nonce ticket exts = do
+    Just resumptionSecret <- usingHState ctx getTLS13ResumptionSecret
+    (_, usedCipher, _, _) <- getTxRecordState ctx
+    -- mMaxSize is always Just, but anyway
+    let extract (EarlyDataIndication mMaxSize) =
+            fromMaybe 0 mMaxSize
+    let choice = makeCipherChoice TLS13 usedCipher
+        psk = derivePSK choice resumptionSecret nonce
+        maxSize =
+            lookupAndDecode
+                EID_EarlyData
+                MsgTNewSessionTicket
+                exts
+                0
+                extract
+        life7d = min life 604800 -- 7 days max
+    tinfo <- createTLS13TicketInfo life7d (Right add) Nothing
+    sdata <- getSessionData13 ctx usedCipher tinfo maxSize psk
+    let ticket' = B.copy ticket
+    void $ sessionEstablish (sharedSessionManager $ ctxShared ctx) ticket' sdata
+    modifyTLS13State ctx $ \st -> st{tls13stRecvNST = True}
 
 terminate13
     :: Context -> TLSError -> AlertLevel -> AlertDescription -> String -> IO a
