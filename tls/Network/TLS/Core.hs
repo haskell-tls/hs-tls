@@ -55,12 +55,15 @@ import Network.TLS.Context.Internal (
     GiveUp (..),
     PHAResult (..),
     RoleParams (..),
+    ctxRxBrokenBy,
     ctxTxBroken,
+    ctxTxBrokenBy,
     gaveUpSending,
     getRTT,
     incrementTLS13KeyUpdateCount,
     lastSendBound,
     sendLast,
+    setTxBroken,
     myRxGiveUp,
     resetTLS13KeyUpdateCount,
     throwBroken,
@@ -385,17 +388,28 @@ sendCFifNecessary ctx = do
 
 -- | Sending a bunch of data.
 -- It will automatically chunk data to acceptable record sizes.
+--
+-- Early data of a client stops at the max_early_data_size of the ticket.
+-- The rest waits, without the write lock, until the Finished is sent.
+-- The Finished is sent by 'recvData', so such a client must receive
+-- on another thread; otherwise this blocks until the connection breaks.
 sendData :: MonadIO m => Context -> L.ByteString -> m ()
 sendData _ "" = return ()
 sendData ctx dataToSend = liftIO $ do
     tls13 <- tls13orLater ctx
-    when tls13 $ withWriteLock ctx $ sendCFifNecessary ctx
-    withWriteLock ctx $ sendDataLocked ctx tls13 dataToSend
+    let loop d = do
+            rest <- withWriteLock ctx $ do
+                when tls13 $ sendCFifNecessary ctx
+                sendDataLocked ctx tls13 d
+            unless (L.null rest) $ do
+                waitEarlyDataEnd ctx retry >>= either return (const $ loop rest)
+    loop dataToSend
 
 -- | 'sendData' which gives up once the 'STM' action succeeds, also while
 -- waiting for the write lock.  Given up on before the send begins, the
 -- context can still be used.  Given up on after that, even with nothing
--- sent, the record sequence has moved on, so later sends throw.
+-- sent, the record sequence has moved on, so later sends throw.  This
+-- includes the wait at the limit of early data, described in 'sendData'.
 -- With a backend which cannot give up on a send, only the wait for the
 -- lock is given up on.
 --
@@ -409,15 +423,48 @@ sendDataWith ctx dataToSend giveUp = liftIO $ do
         Nothing -> do
             tls13 <- tls13orLater ctx
             (giveUp', given) <- recording giveUp
-            withWriteLockGivingUp ctx giveUp (withTxGiveUp ctx giveUp' (send tls13))
+            let gaveUp = given >>= maybe (E.throwIO gaveUpSending) (return . Left)
+                -- Early data has been sent, so giving up breaks the context.
+                later d = do
+                    r <- withWriteLockGivingUp ctx giveUp' (withTxGiveUp ctx giveUp' (send tls13 d))
+                    case r of
+                        Left () -> breakTx >> gaveUp
+                        Right rest -> next rest
+                next rest
+                    | L.null rest = return $ Right ()
+                    | otherwise = do
+                        w <- waitEarlyDataEnd ctx giveUp'
+                        case w of
+                            Left () -> breakTx >> gaveUp
+                            Right () -> later rest
+                breakTx = setTxBroken ctx $ E.toException gaveUpSending
+            ( withWriteLockGivingUp ctx giveUp (withTxGiveUp ctx giveUp' (send tls13 dataToSend))
+                    >>= either (return . Left) next
+                )
                 `E.catch` \e ->
                     if e == gaveUpSending
-                        then given >>= maybe (E.throwIO e) (return . Left)
+                        then gaveUp
                         else E.throwIO e
   where
-    send tls13 = do
+    send tls13 d = do
         when tls13 $ sendCFifNecessary ctx
-        sendDataLocked ctx tls13 dataToSend
+        sendDataLocked ctx tls13 d
+
+-- | Waiting for the end of early data, which a receive brings by sending
+-- the Finished.  If it has ended without the Finished, the connection is
+-- broken, and the error is thrown.
+waitEarlyDataEnd :: Context -> STM a -> IO (Either a ())
+waitEarlyDataEnd ctx giveUp = do
+    ended <- readTVarIO $ ctxEarlyDataEnd ctx
+    sentCF <- tls13stSentCF <$> getTLS13State ctx
+    when (ended && not sentCF) $ do
+        checkValid ctx
+        broken <- (<|>) <$> ctxTxBrokenBy ctx <*> ctxRxBrokenBy ctx
+        maybe (return ()) (throwBroken "early data ended") broken
+        E.throwIO $ PostHandshake $ Error_Misc "early data ended without the Finished"
+    atomically $
+        (Right <$> (readTVar (ctxEarlyDataEnd ctx) >>= check))
+            `orElse` (Left <$> giveUp)
 
 -- | 'updateKey' which gives up once the 'STM' action succeeds, also while
 -- waiting for the write lock.  Given up on before the send begins, the
@@ -478,15 +525,33 @@ requestCertificateAsyncWith ctx giveUp = do
                             then readTVarIO fired >>= maybe (E.throwIO e) (return . Left)
                             else E.throwIO e
 
-sendDataLocked :: Context -> Bool -> L.ByteString -> IO ()
+-- | Returning what is beyond the limit of early data, which is not sent.
+sendDataLocked :: Context -> Bool -> L.ByteString -> IO L.ByteString
 sendDataLocked ctx tls13 dataToSend = do
     checkValid ctx
     -- All chunks are protected with the same write lock because we don't
     -- want to interleave writes from other threads in the middle of our
     -- possibly large write.
     mlen <- getPeerRecordLimit ctx -- plaintext, don't adjust for TLS 1.3
-    mapM_ (mapChunks_ mlen sendP) (L.toChunks dataToSend)
+    let go [] = return L.empty
+        go (c : cs) = do
+            mleft <- earlyDataLeft
+            case mleft of
+                Just left | left < B.length c -> do
+                    let (h, t) = B.splitAt left c
+                    unless (B.null h) $ mapChunks_ mlen sendP h
+                    return $ L.fromChunks (t : cs)
+                _ -> mapChunks_ mlen sendP c >> go cs
+    go $ L.toChunks dataToSend
   where
+    sendingEarlyData st = tls13 && tls13st0RTT st && not (tls13stSentCF st)
+    earlyDataLeft = do
+        role <- usingState_ ctx getRole
+        st <- getTLS13State ctx
+        return $
+            if role == ClientRole && sendingEarlyData st
+                then Just $ fromIntegral $ tls13stEarlyDataLeft st
+                else Nothing
     sendP bs
         | tls13 = do
             updateKeyBeforeLimit ctx
@@ -497,8 +562,12 @@ sendDataLocked ctx tls13 dataToSend = do
             sentCF <- tls13stSentCF <$> getTLS13State ctx
             rtt0 <- tls13st0RTT <$> getTLS13State ctx
             when (role == ClientRole && rtt0 && not sentCF) $
-                modifyTLS13State ctx $
-                    \st -> st{tls13stPendingSentData = tls13stPendingSentData st . (bs :)}
+                modifyTLS13State ctx $ \st ->
+                    st
+                        { tls13stPendingSentData = tls13stPendingSentData st . (bs :)
+                        , tls13stEarlyDataLeft =
+                            tls13stEarlyDataLeft st - fromIntegral (B.length bs)
+                        }
         | otherwise = sendPacket12 ctx $ AppData bs
 
 -- RFC 9846 Section 5.5: the keys are updated before the records sent

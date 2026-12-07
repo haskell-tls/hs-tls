@@ -47,6 +47,7 @@ module Network.TLS.Context.Internal (
     wakePHA,
     throwBroken,
     setEstablished,
+    endEarlyData,
     skipEarlyData,
     contextFlush,
     contextClose,
@@ -193,6 +194,10 @@ data Context
     -- ^ TLS 1.2 application data received during renegotiation, newest first
     , ctxPendingSendAction :: IORef (Maybe (Context -> IO ()))
     -- ^ pending post handshake authentication requests
+    -- ^ pending post handshake authentication requests
+    , ctxEarlyDataEnd :: TVar Bool
+    -- ^ client: early data has ended, the Finished being sent or the
+    -- connection broken, which wakes the senders waiting at its limit
     , -- QUIC
       ctxRecordLayer :: RecordLayer a
     , ctxHandshakeSync :: HandshakeSync
@@ -297,6 +302,7 @@ data TLS13State = TLS13State
     , tls13stPendingSentData :: [ByteString] -> [ByteString] -- client
     , tls13stRTT :: Millisecond
     , tls13st0RTT :: Bool -- client
+    , tls13stEarlyDataLeft :: Word32 -- client: bytes of early data allowed
     , tls13st0RTTAccepted :: Bool -- client
     , tls13stClientExtensions :: [ExtensionRaw] -- client
     , tls13stChoice :: ~CipherChoice -- client
@@ -345,6 +351,7 @@ defaultTLS13State =
         , tls13stPendingSentData = id
         , tls13stRTT = 0
         , tls13st0RTT = False
+        , tls13stEarlyDataLeft = 0
         , tls13st0RTTAccepted = False
         , tls13stClientExtensions = []
         , tls13stChoice = undefined
@@ -542,7 +549,12 @@ ctxEOF ctx = readIORef $ ctxEOF_ ctx
 setEOF :: Context -> IO ()
 setEOF ctx = do
     writeIORef (ctxEOF_ ctx) True
+    endEarlyData ctx
     wakePHA ctx
+
+-- | Waking the senders waiting at the limit of early data.
+endEarlyData :: Context -> IO ()
+endEarlyData ctx = atomically $ writeTVar (ctxEarlyDataEnd ctx) True
 
 -- | Wake up those waiting for a pending post-handshake authentication.
 wakePHA :: Context -> IO ()
@@ -563,7 +575,9 @@ ctxTxBrokenBy :: Context -> IO (Maybe E.SomeException)
 ctxTxBrokenBy ctx = readIORef $ ctxTxBroken_ ctx
 
 setTxBroken :: Context -> E.SomeException -> IO ()
-setTxBroken ctx e = atomicModifyIORef' (ctxTxBroken_ ctx) $ \m -> (m <|> Just e, ())
+setTxBroken ctx e = do
+    atomicModifyIORef' (ctxTxBroken_ ctx) $ \m -> (m <|> Just e, ())
+    endEarlyData ctx
 
 ctxRxBrokenBy :: Context -> IO (Maybe E.SomeException)
 ctxRxBrokenBy ctx = readIORef $ ctxRxBroken_ ctx
@@ -579,6 +593,7 @@ throwBroken msg e = E.throwIO $ case E.fromException e of
 setRxBroken :: Context -> E.SomeException -> IO ()
 setRxBroken ctx e = do
     atomicModifyIORef' (ctxRxBroken_ ctx) $ \m -> (m <|> Just e, ())
+    endEarlyData ctx
     wakePHA ctx
 
 ctxEstablished :: Context -> IO Established
