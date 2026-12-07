@@ -312,6 +312,7 @@ sendClientSecondFlight13 cparams ctx = do
         eexts = tls13stClientExtensions st
     sendClientSecondFlight13' cparams ctx choice hkey rtt0accepted eexts
     modifyTLS13State ctx $ \s -> s{tls13stSentCF = True}
+    endEarlyData ctx
     echAccepted <- usingHState ctx getECHAccepted
     when (clientUseECH cparams && not echAccepted) $
         throwCore $

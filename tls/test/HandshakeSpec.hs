@@ -274,6 +274,12 @@ spec = do
             handshake13_0rtt_skip [10000] True
         it "refuses rejected early data over a record's worth" $
             handshake13_0rtt_skip [16384, 4000] False
+        it "keeps early data within max_early_data_size, sending the rest later" $
+            handshake13_0rtt_cap CapAccepted
+        it "resends only the early data sent, when rejected beyond max_early_data_size" $
+            handshake13_0rtt_cap CapRejected
+        it "gives up on sending beyond max_early_data_size" $
+            handshake13_0rtt_cap CapGivingUp
         prop "can handshake with TLS 1.3 EE" handshake13_ee_groups
         prop "can handshake with TLS 1.3 EC groups" handshake13_ec
         prop "can handshake with TLS 1.3 FFDHE groups" handshake13_ffdhe
@@ -3323,6 +3329,62 @@ handshake13_0rtt_psk_rejected wantCert = do
 
 -- RFC 9846 Section 4.2.10: a server that has forgotten the session skips
 -- the early data, sent in records of the given lengths, up to a record's
+-- | Early data beyond the max_early_data_size of the ticket waits for the
+-- client's Finished, which a receive on another thread sends.  Without the
+-- receive, a send giving up breaks the context.
+data CapCase = CapAccepted | CapRejected | CapGivingUp deriving (Eq)
+
+handshake13_0rtt_cap :: CapCase -> IO ()
+handshake13_0rtt_cap cap = do
+    (cli, srv) <- generate arbitraryPairParams13
+    let params0 = fixGroupsX25519 (cli, srv{serverEarlyDataSize = 2048})
+    sessionRefs <- twoSessionRefs
+    let params = setPairParamsSessionManagers (twoSessionManagers sessionRefs) params0
+    runTLSSimple13 params FullHandshake
+    Just sessionParams <- readClientSessionRef sessionRefs
+    let (pc, ps) = setPairParamsSessionResuming sessionParams params
+        len = 10000
+        dat = B.pack $ take len $ cycle [0 .. 255]
+        -- the server accepts the PSK but rejects early data
+        ps'
+            | cap == CapRejected = ps{serverEarlyDataSize = 0}
+            | otherwise = ps
+        mode
+            | cap == CapRejected = PreSharedKey
+            | otherwise = RTT0
+    r <- timeout 10000000 $
+        withPairContext (pc{clientUseEarlyData = True}, ps') $ \(cctx, sctx) ->
+            if cap == CapGivingUp
+                then withAsync (handshake sctx >> recvData sctx) $ \_ -> do
+                    handshake cctx
+                    late <- STM.registerDelay 100000
+                    sendDataWith cctx (L.fromStrict dat) (STM.readTVar late >>= STM.check)
+                        `shouldReturn` Left ()
+                    sendData cctx "x" `shouldThrow` anyException
+                else do
+                    concurrently_
+                        ( do
+                            handshake sctx
+                            recvAll sctx len `shouldReturn` dat
+                            sendData sctx "ok"
+                        )
+                        ( do
+                            handshake cctx
+                            concurrently_
+                                (sendData cctx $ L.fromStrict dat)
+                                (recvData cctx `shouldReturn` "ok")
+                        )
+                    minfo <- contextGetInformation cctx
+                    (minfo >>= infoTLS13HandshakeMode) `shouldBe` Just mode
+    r `shouldSatisfy` isJust
+  where
+    recvAll ctx n
+        | n <= 0 = return ""
+        | otherwise = do
+            bs <- recvData ctx
+            when (B.null bs) $ fail "EOF"
+            (bs <>) <$> recvAll ctx (n - B.length bs)
+
 -- worth since it accepts no early data itself.
 handshake13_0rtt_skip :: [Int] -> Bool -> IO ()
 handshake13_0rtt_skip lens ok = do

@@ -194,6 +194,7 @@ contextNew backend params = liftIO $ do
     mylimref <- newRecordLimitRef $ Just defaultRecordSizeLimit
     peerlimref <- newRecordLimitRef $ Just defaultRecordSizeLimit
     hpkeref <- newIORef Nothing
+    earlyDataEnd <- newTVarIO False
     let roleParams =
             RoleParams
                 { doHandshake_ = doHandshake params
@@ -237,6 +238,7 @@ contextNew backend params = liftIO $ do
                 , ctxQUICMode = False
                 , ctxTLS13State = st13ref
                 , ctxHPKE = hpkeref
+                , ctxEarlyDataEnd = earlyDataEnd
                 }
 
         syncNoOp _ _ = return ()

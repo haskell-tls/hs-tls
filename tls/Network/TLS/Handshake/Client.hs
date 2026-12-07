@@ -94,8 +94,16 @@ handshake
 handshake cparams ctx grps@Groups{..} mparams = do
     --------------------------------
     -- Sending ClientHello
-    pskinfo@(_, _, rtt0) <- getPreSharedKeyInfo cparams ctx
-    when rtt0 $ modifyTLS13State ctx $ \st -> st{tls13st0RTT = True}
+    pskinfo@(psks, _, rtt0) <- getPreSharedKeyInfo cparams ctx
+    -- Early data is protected with the first PSK, and limited by its
+    -- max_early_data_size.
+    when rtt0 $ modifyTLS13State ctx $ \st ->
+        st
+            { tls13st0RTT = True
+            , tls13stEarlyDataLeft = case psks of
+                (_, sdata, _, _) : _ -> sessionMaxEarlyDataSize sdata
+                [] -> 0
+            }
     let async = rtt0 && not (ctxQUICMode ctx)
     when async $ do
         chSentTime <- getCurrentTimeFromBase
