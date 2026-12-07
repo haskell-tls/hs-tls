@@ -53,6 +53,8 @@
   [#706](https://github.com/haskell-tls/hs-tls/pull/706)
 * Store a NewSessionTicket without taking the write lock.
   [#707](https://github.com/haskell-tls/hs-tls/pull/707)
+* Keep early data of a client within max_early_data_size.
+  [#708](https://github.com/haskell-tls/hs-tls/pull/708)
 
 ## Version 2.6.4
 
