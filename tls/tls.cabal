@@ -164,7 +164,7 @@ executable tls-server
         crypton-x509-system,
         ech-config,
         network,
-        network-run >=0.8 && <0.9,
+        network-run >=0.9 && <0.10,
         stm,
         tls
 
@@ -198,7 +198,7 @@ executable tls-client
         ech-config,
         network,
         network-byte-order,
-        network-run >=0.8 && <0.9,
+        network-run >=0.9 && <0.10,
         stm,
         tls
 
