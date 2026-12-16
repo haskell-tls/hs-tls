@@ -251,6 +251,13 @@ spec = do
         prop "can handshake with TLS 1.3 0RTT" handshake13_0rtt
         it "rejects TLS 1.3 early data when ALPN changes" $
             handshake13_0rtt_alpn
+        it "tells that early data is not offered" handshake13_0rtt_not_offered
+        it "tells that early data is accepted, without re-sending" $
+            handshake13_0rtt_no_resend True 100
+        it "drops data after rejected early data until allowed" $
+            handshake13_0rtt_no_resend False 100
+        it "does not send rejected early data beyond max_early_data_size" $
+            handshake13_0rtt_no_resend False 10000
         prop "can handshake with TLS 1.3 0RTT -> PSK" handshake13_0rtt_fallback
         it "keeps the application's data and asks it about 0RTT" $
             handshake13_0rtt_app_data True
@@ -3094,7 +3101,87 @@ handshake13_0rtt_alpn = do
                         { onALPNClientSuggest = Just (return . unsafeHead)
                         }
                 }
-    runTLS0RTT (pc', ps') PreSharedKey "GET /admin HTTP/1.1\r\n\r\n"
+    -- rejected early data is not re-sent under another ALPN protocol
+    runTLSFailure
+        (pc', ps')
+        (\ctx -> handshake ctx >> sendData ctx "GET /admin HTTP/1.1\r\n\r\n" >> recvData ctx)
+        (\ctx -> handshake ctx >> recvData ctx)
+
+-- | Without 'clientResendEarlyData', the client learns whether its early
+-- data was rejected.  If so, nothing is sent, also beyond
+-- max_early_data_size, until it allows sending again.  Receiving goes on.
+handshake13_0rtt_no_resend :: Bool -> Int -> IO ()
+handshake13_0rtt_no_resend accept len = do
+    (cli, srv) <- generate arbitraryPairParams13
+    let params0 = fixGroupsX25519 (cli, srv{serverEarlyDataSize = 2048})
+    sessionRefs <- twoSessionRefs
+    let params = setPairParamsSessionManagers (twoSessionManagers sessionRefs) params0
+    runTLSSimple13 params FullHandshake
+    Just sessionParams <- readClientSessionRef sessionRefs
+    let (pc, ps) = setPairParamsSessionResuming sessionParams params
+        dat = B.pack $ take len $ cycle [0 .. 255]
+        pc' = pc{clientUseEarlyData = True, clientResendEarlyData = False}
+        ps' = if accept then ps else ps{serverEarlyDataSize = 0}
+    received <- STM.newEmptyTMVarIO
+    r <- timeout 10000000 $
+        withPairContext (pc', ps') $ \(cctx, sctx) ->
+            concurrently_
+                ( do
+                    handshake sctx
+                    sendData sctx "h"
+                    when accept $ recvAll sctx len `shouldReturn` dat
+                    recvDataAssert sctx "x"
+                    sendData sctx "y"
+                )
+                ( do
+                    handshake cctx
+                    isEarlyDataOffered cctx `shouldReturn` True
+                    concurrently_
+                        ( do
+                            recvData cctx `shouldReturn` "h"
+                            STM.atomically $ STM.putTMVar received ()
+                            recvData cctx `shouldReturn` "y"
+                        )
+                        ( do
+                            sendData cctx $ L.fromStrict dat
+                            rejected <- STM.atomically $ earlyDataRejectedSTM cctx
+                            rejected `shouldBe` not accept
+                            when rejected $ do
+                                sendData cctx "dropped"
+                                sendDataWith cctx "dropped" (STM.retry :: STM.STM ())
+                                    `shouldReturn` Right ()
+                                STM.atomically $ STM.takeTMVar received
+                                allowSendAfterRejectedEarlyData cctx
+                            sendData cctx "x"
+                        )
+                )
+    r `shouldSatisfy` isJust
+  where
+    recvAll ctx n
+        | n <= 0 = return ""
+        | otherwise = do
+            bs <- recvData ctx
+            when (B.null bs) $ fail "EOF"
+            (bs <>) <$> recvAll ctx (n - B.length bs)
+
+-- | Without early data, its result is known when 'handshake' returns.
+handshake13_0rtt_not_offered :: IO ()
+handshake13_0rtt_not_offered = do
+    params <- generate arbitraryPairParams13
+    withPairContext params $ \(cctx, sctx) ->
+        concurrently_
+            ( do
+                handshake sctx
+                STM.atomically (earlyDataRejectedSTM sctx) `shouldReturn` False
+                recvDataAssert sctx "x"
+            )
+            ( do
+                handshake cctx
+                isEarlyDataOffered cctx `shouldReturn` False
+                STM.atomically (earlyDataRejectedSTM cctx) `shouldReturn` False
+                allowSendAfterRejectedEarlyData cctx
+                sendData cctx "x"
+            )
 
 -- | 'sessionAppData' set when the server saves the session is what
 -- 'onAccept0RTT' is given on resumption, and its answer decides 0RTT alone.

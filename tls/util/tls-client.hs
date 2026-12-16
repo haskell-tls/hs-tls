@@ -353,7 +353,14 @@ runClient2 opts@Options{..} client cparams aux@Aux{..} paths = do
             then do
                 void $ client aux' paths ctx
                 i <- getInfo ctx
-                when optDebugLog $ printHandshakeInfo i
+                when optDebugLog $ do
+                    printHandshakeInfo i
+                    offered <- isEarlyDataOffered ctx
+                    -- known once the response is received
+                    rejected <-
+                        atomically $ (Just <$> earlyDataRejectedSTM ctx) `orElse` return Nothing
+                    putStrLn $
+                        "Early data offered/rejected: " ++ show (offered, rejected)
                 return i
             else do
                 i <- getInfo ctx
