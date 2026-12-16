@@ -55,6 +55,8 @@
   [#707](https://github.com/haskell-tls/hs-tls/pull/707)
 * Keep early data of a client within max_early_data_size.
   [#708](https://github.com/haskell-tls/hs-tls/pull/708)
+* Let a client keep rejected early data from being re-sent.
+  [#710](https://github.com/haskell-tls/hs-tls/pull/710)
 
 ## Version 2.6.4
 
