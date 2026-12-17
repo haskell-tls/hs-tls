@@ -375,9 +375,10 @@ runTLS
     -> (Aux -> Context -> IO a)
     -> IO a
 runTLS Options{..} cparams aux0 action = do
-    addr <- resolve Stream (Just $ auxAuthority aux0) (auxPort aux0) [AI_ADDRCONFIG] select
-    -- the timeout and Ctrl-C also give up connecting
+    -- The timeout and Ctrl-C also give up connecting.  The lookup is
+    -- not interrupted, but counts toward the timeout.
     expired <- deadline $ fromMaybe 0 optTimeout
+    addr <- resolve Stream (Just $ auxAuthority aux0) (auxPort aux0) [AI_ADDRCONFIG] select
     let giveUp = auxGiveUp aux0 `orElse` (TimedOut <$ expired)
         aux = aux0{auxGiveUp = giveUp}
     E.bracket (openClientSocketWith [] addr giveUp >>= orExit) close $ \sock -> do
