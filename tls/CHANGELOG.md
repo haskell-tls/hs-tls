@@ -1,5 +1,10 @@
 # Change log for "tls"
 
+## Version 2.7.2
+
+* tls-server: close gracefully and bound a request.
+  [#713](https://github.com/haskell-tls/hs-tls/pull/713)
+
 ## Version 2.7.1
 
 * Let a client keep rejected early data from being re-sent.
