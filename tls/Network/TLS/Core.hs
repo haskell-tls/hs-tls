@@ -21,6 +21,11 @@ module Network.TLS.Core (
     -- * Server Name Indication
     getClientSNI,
 
+    -- * Early data
+    isEarlyDataOffered,
+    earlyDataRejectedSTM,
+    allowSendAfterRejectedEarlyData,
+
     -- * High level API
     sendData,
     sendDataWith,
@@ -398,11 +403,14 @@ sendData _ "" = return ()
 sendData ctx dataToSend = liftIO $ do
     tls13 <- tls13orLater ctx
     let loop d = do
-            rest <- withWriteLock ctx $ do
-                when tls13 $ sendCFifNecessary ctx
-                sendDataLocked ctx tls13 d
+            rest <- withWriteLock ctx $ sendGated ctx tls13 d
             unless (L.null rest) $ do
-                waitEarlyDataEnd ctx retry >>= either return (const $ loop rest)
+                w <- waitEarlyDataEnd ctx retry
+                case w of
+                    Left () -> return ()
+                    Right () -> do
+                        dropped <- tls13stEarlyDataDropped <$> getTLS13State ctx
+                        unless dropped $ loop rest
     loop dataToSend
 
 -- | 'sendData' which gives up once the 'STM' action succeeds, also while
@@ -436,7 +444,9 @@ sendDataWith ctx dataToSend giveUp = liftIO $ do
                         w <- waitEarlyDataEnd ctx giveUp'
                         case w of
                             Left () -> breakTx >> gaveUp
-                            Right () -> later rest
+                            Right () -> do
+                                dropped <- tls13stEarlyDataDropped <$> getTLS13State ctx
+                                if dropped then return (Right ()) else later rest
                 breakTx = setTxBroken ctx $ E.toException gaveUpSending
             ( withWriteLockGivingUp ctx giveUp (withTxGiveUp ctx giveUp' (send tls13 dataToSend))
                     >>= either (return . Left) next
@@ -446,16 +456,57 @@ sendDataWith ctx dataToSend giveUp = liftIO $ do
                         then gaveUp
                         else E.throwIO e
   where
-    send tls13 d = do
-        when tls13 $ sendCFifNecessary ctx
-        sendDataLocked ctx tls13 d
+    send = sendGated ctx
+
+-- | Sending under the write lock, after the Finished if pending.
+-- Dropped while the gate after rejected early data is closed.
+sendGated :: Context -> Bool -> L.ByteString -> IO L.ByteString
+sendGated ctx tls13 d = do
+    when tls13 $ sendCFifNecessary ctx
+    gated <- tls13stSendGated <$> getTLS13State ctx
+    if gated then return "" else sendDataLocked ctx tls13 d
+
+-- | Whether the client offered early data in its first ClientHello.
+-- If so, 'sendData' sends early data until the Finished.  Known when
+-- 'handshake' returns.
+--
+-- @since 2.7.0
+isEarlyDataOffered :: MonadIO m => Context -> m Bool
+isEarlyDataOffered ctx = liftIO $ do
+    role <- usingState_ ctx getRole
+    rtt0 <- tls13st0RTT <$> getTLS13State ctx
+    return $ role == ClientRole && rtt0
+
+-- | Whether the server rejected the early data of the client.  This
+-- retries until the Finished is sent, so that what is sent after it is
+-- not early data.  'False' if early data was not offered, or if the
+-- connection broke before.  'True' also when it was re-sent.
+--
+-- If rejected with 'clientResendEarlyData' 'False', 'sendData' and
+-- 'sendDataWith' drop data silently from the Finished on, until
+-- 'allowSendAfterRejectedEarlyData' is called.  The application then
+-- starts over in 1-RTT.
+--
+-- @since 2.7.0
+earlyDataRejectedSTM :: Context -> STM Bool
+earlyDataRejectedSTM ctx = readTVar (ctxEarlyDataEnd ctx) >>= maybe retry return
+
+-- | Letting 'sendData' send again after rejected early data.  See
+-- 'earlyDataRejectedSTM'.  Nothing happens if early data was not
+-- rejected, or before the Finished.  A 'sendData' waiting at the limit
+-- of early data still drops the rest.
+--
+-- @since 2.7.0
+allowSendAfterRejectedEarlyData :: MonadIO m => Context -> m ()
+allowSendAfterRejectedEarlyData ctx =
+    liftIO $ modifyTLS13State ctx $ \st -> st{tls13stSendGated = False}
 
 -- | Waiting for the end of early data, which a receive brings by sending
 -- the Finished.  If it has ended without the Finished, the connection is
 -- broken, and the error is thrown.
 waitEarlyDataEnd :: Context -> STM a -> IO (Either a ())
 waitEarlyDataEnd ctx giveUp = do
-    ended <- readTVarIO $ ctxEarlyDataEnd ctx
+    ended <- isJust <$> readTVarIO (ctxEarlyDataEnd ctx)
     sentCF <- tls13stSentCF <$> getTLS13State ctx
     when (ended && not sentCF) $ do
         checkValid ctx
@@ -463,7 +514,7 @@ waitEarlyDataEnd ctx giveUp = do
         maybe (return ()) (throwBroken "early data ended") broken
         E.throwIO $ PostHandshake $ Error_Misc "early data ended without the Finished"
     atomically $
-        (Right <$> (readTVar (ctxEarlyDataEnd ctx) >>= check))
+        (Right <$> (readTVar (ctxEarlyDataEnd ctx) >>= check . isJust))
             `orElse` (Left <$> giveUp)
 
 -- | 'updateKey' which gives up once the 'STM' action succeeds, also while
@@ -565,6 +616,7 @@ sendDataLocked ctx tls13 dataToSend = do
                 modifyTLS13State ctx $ \st ->
                     st
                         { tls13stPendingSentData = tls13stPendingSentData st . (bs :)
+                        , tls13stEarlyDataSent = True
                         , tls13stEarlyDataLeft =
                             tls13stEarlyDataLeft st - fromIntegral (B.length bs)
                         }

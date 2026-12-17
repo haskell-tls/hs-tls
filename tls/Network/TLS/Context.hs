@@ -194,7 +194,8 @@ contextNew backend params = liftIO $ do
     mylimref <- newRecordLimitRef $ Just defaultRecordSizeLimit
     peerlimref <- newRecordLimitRef $ Just defaultRecordSizeLimit
     hpkeref <- newIORef Nothing
-    earlyDataEnd <- newTVarIO False
+    -- a server sends no early data
+    earlyDataEnd <- newTVarIO $ if role == ServerRole then Just False else Nothing
     let roleParams =
             RoleParams
                 { doHandshake_ = doHandshake params

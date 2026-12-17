@@ -186,10 +186,20 @@ data ClientParams = ClientParams
     -- ^ See the default value of 'DebugParams'.
     , clientUseEarlyData :: Bool
     -- ^ Client tries to send early data in TLS 1.3 via 'Network.TLS.sendData' if
-    -- possible.  If not accepted by the server, the early data is
-    -- automatically re-sent.
+    -- possible.  If not accepted by the server, see 'clientResendEarlyData'.
     --
     -- Default: 'False'
+    , clientResendEarlyData :: Bool
+    -- ^ If 'True', early data rejected by the server is re-sent
+    -- automatically after the Finished, but only if the negotiated ALPN
+    -- protocol is the one of the session; otherwise the handshake fails
+    -- (RFC 9846 Section 4.3.10).  If 'False', it is never re-sent, and
+    -- 'Network.TLS.sendData' drops data until the application allows it
+    -- again: see 'Network.TLS.earlyDataRejectedSTM'.
+    --
+    -- Default: 'True'
+    --
+    -- @since 2.7.0
     , clientUseECH :: Bool
     -- ^ Enabling Encrypted Client Hello.
     -- If 'sharedECHConfigList' is null, a greasing ECH extension is sent.
@@ -218,6 +228,7 @@ defaultParamsClient serverName serverId =
         , clientSupported = def
         , clientDebug = defaultDebugParams
         , clientUseEarlyData = False
+        , clientResendEarlyData = True
         , clientUseECH = False
         }
 
@@ -258,6 +269,10 @@ data ServerParams = ServerParams
     -- 'sessionResumeOnlyOnce' of the session manager.  Both managers of
     -- tls-session-manager do so, the session ticket one since 0.1.3 and
     -- only within a process.
+    --
+    -- Rejected early data is skipped only up to this size (RFC 9846
+    -- Section 4.3.10).  Lowering it while tickets with a larger size are
+    -- out makes the server close the connections of clients sending more.
     --
     -- Default: 0
     , serverTicketLifetime :: Int

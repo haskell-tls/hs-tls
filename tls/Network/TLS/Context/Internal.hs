@@ -195,9 +195,10 @@ data Context
     , ctxPendingSendAction :: IORef (Maybe (Context -> IO ()))
     -- ^ pending post handshake authentication requests
     -- ^ pending post handshake authentication requests
-    , ctxEarlyDataEnd :: TVar Bool
-    -- ^ client: early data has ended, the Finished being sent or the
-    -- connection broken, which wakes the senders waiting at its limit
+    , ctxEarlyDataEnd :: TVar (Maybe Bool)
+    -- ^ client: early data has ended, with whether it was rejected: the
+    -- Finished being sent, no early data offered, or the connection
+    -- broken.  This wakes the senders waiting at its limit.
     , -- QUIC
       ctxRecordLayer :: RecordLayer a
     , ctxHandshakeSync :: HandshakeSync
@@ -304,6 +305,10 @@ data TLS13State = TLS13State
     , tls13st0RTT :: Bool -- client
     , tls13stEarlyDataLeft :: Word32 -- client: bytes of early data allowed
     , tls13st0RTTAccepted :: Bool -- client
+    , tls13stEarlyDataALPN :: Maybe ByteString -- client: of the session
+    , tls13stEarlyDataSent :: Bool -- client
+    , tls13stEarlyDataDropped :: Bool -- client: rejected, not re-sent
+    , tls13stSendGated :: Bool -- client: dropping sendData after the rejection
     , tls13stClientExtensions :: [ExtensionRaw] -- client
     , tls13stChoice :: ~CipherChoice -- client
     , tls13stHsKey :: Maybe (SecretTriple HandshakeSecret) -- client
@@ -353,6 +358,10 @@ defaultTLS13State =
         , tls13st0RTT = False
         , tls13stEarlyDataLeft = 0
         , tls13st0RTTAccepted = False
+        , tls13stEarlyDataALPN = Nothing
+        , tls13stEarlyDataSent = False
+        , tls13stEarlyDataDropped = False
+        , tls13stSendGated = False
         , tls13stClientExtensions = []
         , tls13stChoice = undefined
         , tls13stHsKey = Nothing
@@ -549,12 +558,14 @@ ctxEOF ctx = readIORef $ ctxEOF_ ctx
 setEOF :: Context -> IO ()
 setEOF ctx = do
     writeIORef (ctxEOF_ ctx) True
-    endEarlyData ctx
+    endEarlyData ctx False
     wakePHA ctx
 
--- | Waking the senders waiting at the limit of early data.
-endEarlyData :: Context -> IO ()
-endEarlyData ctx = atomically $ writeTVar (ctxEarlyDataEnd ctx) True
+-- | Ending early data, unless ended already, with whether it was
+-- rejected.  This wakes the senders waiting at its limit.
+endEarlyData :: Context -> Bool -> IO ()
+endEarlyData ctx rejected =
+    atomically $ modifyTVar' (ctxEarlyDataEnd ctx) (<|> Just rejected)
 
 -- | Wake up those waiting for a pending post-handshake authentication.
 wakePHA :: Context -> IO ()
@@ -577,7 +588,7 @@ ctxTxBrokenBy ctx = readIORef $ ctxTxBroken_ ctx
 setTxBroken :: Context -> E.SomeException -> IO ()
 setTxBroken ctx e = do
     atomicModifyIORef' (ctxTxBroken_ ctx) $ \m -> (m <|> Just e, ())
-    endEarlyData ctx
+    endEarlyData ctx False
 
 ctxRxBrokenBy :: Context -> IO (Maybe E.SomeException)
 ctxRxBrokenBy ctx = readIORef $ ctxRxBroken_ ctx
@@ -593,7 +604,7 @@ throwBroken msg e = E.throwIO $ case E.fromException e of
 setRxBroken :: Context -> E.SomeException -> IO ()
 setRxBroken ctx e = do
     atomicModifyIORef' (ctxRxBroken_ ctx) $ \m -> (m <|> Just e, ())
-    endEarlyData ctx
+    endEarlyData ctx False
     wakePHA ctx
 
 ctxEstablished :: Context -> IO Established

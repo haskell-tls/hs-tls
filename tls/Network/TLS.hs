@@ -63,6 +63,7 @@ module Network.TLS (
     clientSupported,
     clientDebug,
     clientUseEarlyData,
+    clientResendEarlyData,
     clientUseECH,
 
     -- ** Server parameters
@@ -272,6 +273,11 @@ module Network.TLS (
     -- ** Negotiated
     getNegotiatedProtocol,
     getClientSNI,
+
+    -- ** Early data
+    isEarlyDataOffered,
+    earlyDataRejectedSTM,
+    allowSendAfterRejectedEarlyData,
 
     -- ** Post-handshake actions
     updateKey,

@@ -312,7 +312,7 @@ sendClientSecondFlight13 cparams ctx = do
         eexts = tls13stClientExtensions st
     sendClientSecondFlight13' cparams ctx choice hkey rtt0accepted eexts
     modifyTLS13State ctx $ \s -> s{tls13stSentCF = True}
-    endEarlyData ctx
+    endEarlyData ctx $ tls13st0RTT st && not rtt0accepted
     echAccepted <- usingHState ctx getECHAccepted
     when (clientUseECH cparams && not echAccepted) $
         throwCore $
@@ -327,6 +327,15 @@ sendClientSecondFlight13'
     -> [ExtensionRaw]
     -> IO ()
 sendClientSecondFlight13' cparams ctx choice hkey rtt0accepted eexts = do
+    -- RFC 9846 Section 4.3.10: rejected early data is not re-sent
+    -- automatically under another ALPN protocol.
+    st0 <- getTLS13State ctx
+    alpn <- usingState_ ctx getNegotiatedProtocol
+    let rejected = tls13st0RTT st0 && not rtt0accepted
+        resend = rejected && clientResendEarlyData cparams
+    when (resend && tls13stEarlyDataSent st0 && alpn /= tls13stEarlyDataALPN st0) $
+        throwCore $
+            Error_Protocol "early data rejected under another ALPN protocol" InternalError
     hChSf <- transcriptHash ctx "CH..SF"
     mcc <- clientChain cparams ctx
     let clientHandshakeSecret = triClient hkey
@@ -346,13 +355,14 @@ sendClientSecondFlight13' cparams ctx choice hkey rtt0accepted eexts = do
     contextSync ctx $ SendClientFinished eexts appSecInfo
     modifyTLS13State ctx $ \st -> st{tls13stHsKey = Nothing}
     finishHandshake13 ctx
-    rtt0 <- tls13st0RTT <$> getTLS13State ctx
-    when rtt0 $ do
-        builder <- tls13stPendingSentData <$> getTLS13State ctx
-        modifyTLS13State ctx $ \st -> st{tls13stPendingSentData = id}
-        unless rtt0accepted $
-            mapM_ (sendPacket13 ctx . AppData13) $
-                builder []
+    pending <- tls13stPendingSentData <$> getTLS13State ctx
+    modifyTLS13State ctx $ \st ->
+        st
+            { tls13stPendingSentData = id
+            , tls13stEarlyDataDropped = rejected && not resend
+            , tls13stSendGated = rejected && not resend
+            }
+    when resend $ mapM_ (sendPacket13 ctx . AppData13) $ pending []
   where
     usedCipher = cCipher choice
     usedHash = cHash choice

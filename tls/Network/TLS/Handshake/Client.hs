@@ -103,7 +103,14 @@ handshake cparams ctx grps@Groups{..} mparams = do
             , tls13stEarlyDataLeft = case psks of
                 (_, sdata, _, _) : _ -> sessionMaxEarlyDataSize sdata
                 [] -> 0
+            , tls13stEarlyDataALPN = case psks of
+                (_, sdata, _, _) : _ -> sessionALPN sdata
+                [] -> Nothing
             }
+    -- Not offered in the first ClientHello.  Not after HelloRetryRequest,
+    -- where the early data of the first ends when the Finished is sent.
+    offered <- tls13st0RTT <$> getTLS13State ctx
+    unless offered $ endEarlyData ctx False
     let async = rtt0 && not (ctxQUICMode ctx)
     when async $ do
         chSentTime <- getCurrentTimeFromBase
