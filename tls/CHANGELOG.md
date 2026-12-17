@@ -4,6 +4,8 @@
 
 * Let a client keep rejected early data from being re-sent.
   [#710](https://github.com/haskell-tls/hs-tls/pull/710)
+* util: give up connecting in tls-client, add -G/--grace to tls-server.
+  [#711](https://github.com/haskell-tls/hs-tls/pull/711)
 
 ## Version 2.7.0
 
