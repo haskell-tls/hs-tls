@@ -179,7 +179,7 @@ options =
         ['T']
         ["timeout"]
         (ReqArg (\n o -> o{optTimeout = readMaybe n}) "<seconds>")
-        "give up on each connection after this (default 30, none with 0)"
+        "give up a connection after this (0: never, default: 30)"
     ]
 
 showUsageAndExit :: String -> IO a

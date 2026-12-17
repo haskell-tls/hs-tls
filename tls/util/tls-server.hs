@@ -138,7 +138,7 @@ options =
         ['I']
         ["idle-timeout"]
         (ReqArg (\n o -> o{optIdleTimeout = readMaybe n}) "<seconds>")
-        "give up on a client silent for this long (default 30, none with 0)"
+        "give up a connection idle for this (0: never, default: 30)"
     , Option
         ['G']
         ["grace"]
