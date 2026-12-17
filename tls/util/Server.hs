@@ -1,3 +1,4 @@
+{-# LANGUAGE MultiWayIf #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 module Server (
@@ -78,6 +79,10 @@ send ctx giveUp bs = do
     isRight
         <$> respectingGracefulClose ctx (Left ()) (sendDataWith ctx (CL8.fromStrict bs) g)
 
+-- | The most bytes of a request kept for 'handleHTML'.
+requestLimit :: Int
+requestLimit = 65536
+
 -- A dedicated thread keeps calling 'recvDataWith', which also processes
 -- the response to a post-handshake authentication.  It gives up once
 -- the request is answered.
@@ -95,13 +100,23 @@ handleHTML ctx giveUp showRequest ini = do
     process getLine
         `E.finally` (STM.atomically (STM.writeTVar done True) >> takeMVar finished)
   where
-    reader chan stop = do
-        g <- idle giveUp
-        r <- tryExpected $ recvDataWith ctx (stop `STM.orElse` g)
-        case r of
-            Right (Right bs) | bs /= "" -> writeChan chan bs >> reader chan stop
-            Left err -> putStrLn err >> writeChan chan ""
-            _ -> writeChan chan ""
+    -- Beyond the limit, the data is still read, for a post-handshake
+    -- authentication, but dropped after an EOF, so the queue is bounded.
+    reader chan stop = loop 0
+      where
+        loop n = do
+            g <- idle giveUp
+            r <- tryExpected $ recvDataWith ctx (stop `STM.orElse` g)
+            case r of
+                Right (Right bs) | bs /= "" -> do
+                    let n' = n + BS.length bs
+                    if
+                        | n' <= requestLimit -> writeChan chan bs
+                        | n <= requestLimit -> writeChan chan ""
+                        | otherwise -> return ()
+                    loop n'
+                Left err -> putStrLn err >> writeChan chan ""
+                _ -> writeChan chan ""
     process getLine = do
         bs <- getLine
         when ("GET /keyupdate" `BS.isPrefixOf` bs) $ do
