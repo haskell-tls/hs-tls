@@ -6,6 +6,8 @@
   [#710](https://github.com/haskell-tls/hs-tls/pull/710)
 * util: give up connecting in tls-client, add -G/--grace to tls-server.
   [#711](https://github.com/haskell-tls/hs-tls/pull/711)
+* util: follow the util program spec.
+  [#712](https://github.com/haskell-tls/hs-tls/pull/712)
 
 ## Version 2.7.0
 
