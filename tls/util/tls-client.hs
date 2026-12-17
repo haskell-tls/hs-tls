@@ -26,7 +26,6 @@ import System.Console.GetOpt
 import System.Environment
 import System.Exit
 import System.X509
-import Text.Read (readMaybe)
 
 import Client
 import Common
@@ -39,7 +38,6 @@ data Options = Options
     , optKeyLogFile :: Maybe FilePath
     , optGroups :: [Group]
     , optValidate :: Bool
-    , optVerNego :: Bool
     , optResumption :: Bool
     , opt0RTT :: Bool
     , optRetry :: Bool
@@ -52,7 +50,7 @@ data Options = Options
     , optIPv4Only :: Bool
     , optIPv6Only :: Bool
     , optTrustedAnchor :: Maybe FilePath
-    , optTimeout :: Maybe Int
+    , optTimeout :: Int
     }
     deriving (Show)
 
@@ -64,7 +62,6 @@ defaultOptions =
         , optKeyLogFile = Nothing
         , optGroups = supportedGroups defaultSupported
         , optValidate = False
-        , optVerNego = False
         , optResumption = False
         , opt0RTT = False
         , optRetry = False
@@ -77,148 +74,140 @@ defaultOptions =
         , optIPv4Only = False
         , optIPv6Only = False
         , optTrustedAnchor = Nothing
-        , optTimeout = Just 30
+        , optTimeout = 30
         }
 
 usage :: String
 usage = "Usage: tls-client [OPTION] addr port [path]"
 
-options :: [OptDescr (Options -> Options)]
+options :: [OptDescr (Opt Options)]
 options =
     [ Option
         ['d']
         ["debug"]
-        (NoArg (\o -> o{optDebugLog = True}))
+        (NoArg (\o -> Right o{optDebugLog = True}))
         "print debug info"
     , Option
         ['v']
         ["show-content"]
-        (NoArg (\o -> o{optShow = True}))
+        (NoArg (\o -> Right o{optShow = True}))
         "print downloaded content"
     , Option
         ['l']
         ["key-log-file"]
-        (ReqArg (\file o -> o{optKeyLogFile = Just file}) "<file>")
+        (ReqArg (\file o -> Right o{optKeyLogFile = Just file}) "<file>")
         "a file to store negotiated secrets"
     , Option
         ['g']
         ["groups"]
-        (ReqArg (\gs o -> o{optGroups = readGroups gs}) "<groups>")
-        "specify groups"
+        (ReqArg (groupsArg $ \gs o -> o{optGroups = gs}) "<groups>")
+        "groups for key exchange"
     , Option
         ['e']
         ["validate"]
-        (NoArg (\o -> o{optValidate = True}))
+        (NoArg (\o -> Right o{optValidate = True}))
         "validate server's certificate"
     , Option
         ['R']
         ["resumption"]
-        (NoArg (\o -> o{optResumption = True}))
+        (NoArg (\o -> Right o{optResumption = True}))
         "try session resumption"
     , Option
         ['Z']
         ["0rtt"]
-        (NoArg (\o -> o{opt0RTT = True}))
+        (NoArg (\o -> Right o{opt0RTT = True}))
         "try sending early data"
     , Option
         ['S']
         ["hello-retry"]
-        (NoArg (\o -> o{optRetry = True}))
+        (NoArg (\o -> Right o{optRetry = True}))
         "try client hello retry"
     , Option
         ['2']
         ["tls12"]
-        (NoArg (\o -> o{optVersions = [TLS12]}))
+        (NoArg (\o -> Right o{optVersions = [TLS12]}))
         "use TLS 1.2"
     , Option
         ['3']
         ["tls13"]
-        (NoArg (\o -> o{optVersions = [TLS13]}))
+        (NoArg (\o -> Right o{optVersions = [TLS13]}))
         "use TLS 1.3"
     , Option
         ['a']
         ["alpn"]
-        (ReqArg (\a o -> o{optALPN = a}) "<alpn>")
+        (ReqArg (\a o -> Right o{optALPN = a}) "<alpn>")
         "set ALPN"
     , Option
         ['c']
         ["cert"]
-        (ReqArg (\fl o -> o{optCertFile = Just fl}) "<file>")
+        (ReqArg (\fl o -> Right o{optCertFile = Just fl}) "<file>")
         "certificate file"
     , Option
         ['k']
         ["key"]
-        (ReqArg (\fl o -> o{optKeyFile = Just fl}) "<file>")
+        (ReqArg (\fl o -> Right o{optKeyFile = Just fl}) "<file>")
         "key file"
     , Option
         []
         ["ech-config"]
-        (ReqArg (\fl o -> o{optECHConfigFile = Just fl}) "<file>")
+        (ReqArg (\fl o -> Right o{optECHConfigFile = Just fl}) "<file>")
         "ECH config file"
     , Option
         []
         ["trace-key"]
-        (NoArg (\o -> o{optTraceKey = True}))
-        "Trace transcript hash"
+        (NoArg (\o -> Right o{optTraceKey = True}))
+        "trace transcript hash"
     , Option
         ['4']
-        []
-        (NoArg (\o -> o{optIPv4Only = True, optIPv6Only = False}))
+        ["ipv4"]
+        (NoArg (\o -> Right o{optIPv4Only = True, optIPv6Only = False}))
         "IPv4 only"
     , Option
         ['6']
-        []
-        (NoArg (\o -> o{optIPv6Only = True, optIPv4Only = False}))
+        ["ipv6"]
+        (NoArg (\o -> Right o{optIPv6Only = True, optIPv4Only = False}))
         "IPv6 only"
     , Option
-        ['t']
+        ['r']
         ["trusted-anchor"]
-        (ReqArg (\fl o -> o{optTrustedAnchor = Just fl}) "<file>")
+        (ReqArg (\fl o -> Right o{optTrustedAnchor = Just fl}) "<file>")
         "trusted anchor file"
     , Option
         ['T']
         ["timeout"]
-        (ReqArg (\n o -> o{optTimeout = readMaybe n}) "<seconds>")
+        (ReqArg (numArg "timeout" $ \n o -> o{optTimeout = n}) "<sec>")
         "give up a connection after this (0: never, default: 30)"
     ]
 
+-- | The usage, followed by the names of the groups.
+usageGroups :: String
+usageGroups = usage ++ "\n  <groups> = " ++ intercalate "," (map fst namedGroups)
+
 showUsageAndExit :: String -> IO a
-showUsageAndExit msg = do
-    putStrLn msg
-    putStrLn $ usageInfo usage options
-    putStrLn $ "  <groups> = " ++ intercalate "," (map fst namedGroups)
-    exitWith $ ExitFailure 2
+showUsageAndExit = exitUsage usageGroups options
 
 clientOpts :: [String] -> IO (Options, [String])
-clientOpts argv =
-    case getOpt Permute options argv of
-        (o, n, []) -> return (foldl (flip id) defaultOptions o, n)
-        (_, _, errs) -> showUsageAndExit $ concat errs
+clientOpts = parseOpts usageGroups options defaultOptions
 
 main :: IO ()
-main = reportingIOErrors $ do
+main = reportingErrors tlsError $ do
     args <- getArgs
     (opts@Options{..}, ips) <- clientOpts args
     (host, port, paths) <- case ips of
-        [] -> showUsageAndExit usage
-        _ : [] -> showUsageAndExit usage
+        [] -> showUsageAndExit ""
+        _ : [] -> showUsageAndExit ""
         h : p : [] -> return (h, p, ["/"])
         h : p : ps -> return (h, p, C8.pack <$> NE.fromList ps)
-    when (isNothing optTimeout) $ showUsageAndExit "--timeout takes seconds"
     -- The first signal makes the client give up, a second one ends the
     -- process.
     interrupted <- newTVarIO False
     onInterrupt $ atomically $ writeTVar interrupted True
-    when (null optGroups) $ do
-        putStrLn "Error: unsupported groups"
-        exitFailure
-    let onCertReq = \_ -> case optCertFile of
-            Just certFile -> case optKeyFile of
-                Just keyFile -> do
-                    Right (!cc, !priv) <- credentialLoadX509 certFile keyFile
-                    return $ Just (cc, priv)
-                _ -> return Nothing
-            _ -> return Nothing
+    mcred <- case (optCertFile, optKeyFile) of
+        (Just certFile, Just keyFile) ->
+            credentialLoadX509 certFile keyFile
+                >>= either (exitError . (("cannot load " ++ certFile ++ ": ") ++)) (return . Just)
+        _ -> return Nothing
+    let onCertReq _ = return mcred
     ref <- newIORef []
     let debug
             | optDebugLog = putStrLn
@@ -241,18 +230,15 @@ main = reportingIOErrors $ do
     mstore <- case optTrustedAnchor of
         Nothing ->
             if optValidate then Just <$> getSystemCertificateStore else return Nothing
-        Just file -> do
-            mstore' <- readCertificateStore file
-            when (isNothing mstore') $ do
-                putStrLn "Error: cannot set trusted anchor"
-                exitFailure
-            return mstore'
+        Just file ->
+            readCertificateStore file
+                >>= maybe (exitError $ "cannot read " ++ file) (return . Just)
     echConfList <- case optECHConfigFile of
         Nothing -> return []
         Just ecnff ->
             loadECHConfigList ecnff `E.catches` [E.Handler unreadable, E.Handler short]
           where
-            broken = putStrLn (ecnff ++ " is broken") >> exitFailure
+            broken = exitError $ ecnff ++ " is broken"
             unreadable (_ :: E.IOException) = broken
             short (_ :: BufferOverrun) = broken
     let cparams =
@@ -377,8 +363,8 @@ runTLS
 runTLS Options{..} cparams aux0 action = do
     -- The timeout and Ctrl-C also give up connecting.  The lookup is
     -- not interrupted, but counts toward the timeout.
-    expired <- deadline $ fromMaybe 0 optTimeout
-    addr <- resolve Stream (Just $ auxAuthority aux0) (auxPort aux0) [AI_ADDRCONFIG] select
+    expired <- deadline optTimeout
+    addr <- resolveFamily
     let giveUp = auxGiveUp aux0 `orElse` (TimedOut <$ expired)
         aux = aux0{auxGiveUp = giveUp}
     E.bracket (openClientSocketWith [] addr giveUp >>= orExit) close $ \sock -> do
@@ -397,14 +383,17 @@ runTLS Options{..} cparams aux0 action = do
         byeWith ctx giveUp
         return r
   where
-    select addrs
-        | optIPv4Only = case NE.filter (\ai -> addrFamily ai == AF_INET) addrs of
-            [] -> error "IPv4 address is not available"
-            ai : _ -> ai
-        | optIPv6Only = case NE.filter (\ai -> addrFamily ai == AF_INET6) addrs of
-            [] -> error "IPv6 address is not available"
-            ai : _ -> ai
-        | otherwise = NE.head addrs
+    host = auxAuthority aux0
+    resolveFamily = do
+        addrs <- getAddrInfo (Just hints) (Just host) (Just $ auxPort aux0)
+        case filter wanted addrs of
+            ai : _ -> return ai
+            [] -> exitError $ "no " ++ family ++ " address for " ++ host
+    hints = defaultHints{addrFlags = [AI_ADDRCONFIG], addrSocketType = Stream}
+    (wanted, family)
+        | optIPv4Only = (\ai -> addrFamily ai == AF_INET, "IPv4")
+        | optIPv6Only = (\ai -> addrFamily ai == AF_INET6, "IPv6")
+        | otherwise = (const True, "")
 
 modifyClientParams
     :: ClientParams -> [(SessionID, SessionData)] -> Bool -> ClientParams

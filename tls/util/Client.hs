@@ -19,6 +19,7 @@ import qualified Data.List.NonEmpty as NE
 import Network.Socket
 import Network.TLS
 import System.Exit
+import System.IO (hPutStrLn, stderr)
 
 import Imports
 
@@ -78,8 +79,8 @@ consume ctx Aux{..} = loop
 orExit :: Either GaveUp a -> IO a
 orExit (Right a) = return a
 orExit (Left TimedOut) = do
-    putStrLn "Gave up: timeout"
+    hPutStrLn stderr "Gave up: timeout"
     exitWith $ ExitFailure 124
 orExit (Left Interrupted) = do
-    putStrLn "Gave up: interrupted"
+    hPutStrLn stderr "Gave up: interrupted"
     exitWith $ ExitFailure 130
