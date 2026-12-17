@@ -1,6 +1,7 @@
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 
 module Main where
 
@@ -9,6 +10,7 @@ import qualified Control.Exception as E
 import Data.IORef
 import qualified Data.Map.Strict as M
 import Data.X509.CertificateStore
+import Network.ByteOrder (BufferOverrun)
 import Network.Run.TCP
 import Network.TLS
 import Network.TLS.ECH.Config
@@ -18,10 +20,8 @@ import Network.TLS.Extra.FFDHE
 import Network.TLS.Internal
 import System.Console.GetOpt
 import System.Environment (getArgs)
-import System.Exit
 import System.IO
 import System.X509
-import Text.Read (readMaybe)
 
 import Common
 import Imports
@@ -42,8 +42,8 @@ data Options = Options
     , optTraceKey :: Bool
     , optUseWeakCiphers :: Bool
     , optServerName :: Maybe HostName
-    , optIdleTimeout :: Maybe Int
-    , optGrace :: Maybe Int
+    , optIdleTimeout :: Int
+    , optGrace :: Int
     }
     deriving (Show)
 
@@ -63,115 +63,110 @@ defaultOptions =
         , optTraceKey = False
         , optUseWeakCiphers = False
         , optServerName = Nothing
-        , optIdleTimeout = Just 30
-        , optGrace = Just 30
+        , optIdleTimeout = 30
+        , optGrace = 30
         }
 
-options :: [OptDescr (Options -> Options)]
+options :: [OptDescr (Opt Options)]
 options =
     [ Option
-        ['a']
+        []
         ["client-auth"]
-        (NoArg (\o -> o{optClientAuth = True}))
+        (NoArg (\o -> Right o{optClientAuth = True}))
         "require client authentication"
     , Option
         ['d']
         ["debug"]
-        (NoArg (\o -> o{optDebugLog = True}))
+        (NoArg (\o -> Right o{optDebugLog = True}))
         "print debug info"
     , Option
         ['v']
         ["show-content"]
-        (NoArg (\o -> o{optShow = True}))
+        (NoArg (\o -> Right o{optShow = True}))
         "print downloaded content"
     , Option
         ['l']
         ["key-log-file"]
-        (ReqArg (\file o -> o{optKeyLogFile = Just file}) "<file>")
+        (ReqArg (\file o -> Right o{optKeyLogFile = Just file}) "<file>")
         "a file to store negotiated secrets"
     , Option
         ['g']
         ["groups"]
-        (ReqArg (\gs o -> o{optGroups = Just $ readGroups gs}) "<groups>")
+        (ReqArg (groupsArg $ \gs o -> o{optGroups = Just gs}) "<groups>")
         "groups for key exchange"
     , Option
         ['c']
         ["cert"]
-        (ReqArg (\fl o -> o{optCertFile = fl}) "<file>")
+        (ReqArg (\fl o -> Right o{optCertFile = fl}) "<file>")
         "certificate file"
     , Option
         ['k']
         ["key"]
-        (ReqArg (\fl o -> o{optKeyFile = fl}) "<file>")
+        (ReqArg (\fl o -> Right o{optKeyFile = fl}) "<file>")
         "key file"
     , Option
-        ['t']
+        ['r']
         ["trusted-anchor"]
-        (ReqArg (\fl o -> o{optTrustedAnchor = Just fl}) "<file>")
+        (ReqArg (\fl o -> Right o{optTrustedAnchor = Just fl}) "<file>")
         "trusted anchor file"
     , Option
         []
         ["ech-config"]
-        (ReqArg (\fl o -> o{optECHConfigFile = Just fl}) "<file>")
+        (ReqArg (\fl o -> Right o{optECHConfigFile = Just fl}) "<file>")
         "ECH config file"
     , Option
         []
         ["ech-key"]
-        (ReqArg (\fl o -> o{optECHKeyFile = Just fl}) "<file>")
+        (ReqArg (\fl o -> Right o{optECHKeyFile = Just fl}) "<file>")
         "ECH key file"
     , Option
         []
         ["trace-key"]
-        (NoArg (\o -> o{optTraceKey = True}))
-        "Trace transcript hash"
+        (NoArg (\o -> Right o{optTraceKey = True}))
+        "trace transcript hash"
     , Option
         []
         ["use-weak-ciphers"]
-        (NoArg (\o -> o{optUseWeakCiphers = True}))
+        (NoArg (\o -> Right o{optUseWeakCiphers = True}))
         "accept deprecated ciphers and relax checks (for tlsfuzzer)"
     , Option
         []
         ["server-name"]
-        (ReqArg (\n o -> o{optServerName = Just n}) "<name>")
+        (ReqArg (\n o -> Right o{optServerName = Just n}) "<name>")
         "refuse other names in SNI with unrecognized_name"
     , Option
         ['I']
         ["idle-timeout"]
-        (ReqArg (\n o -> o{optIdleTimeout = readMaybe n}) "<seconds>")
+        (ReqArg (numArg "idle timeout" $ \n o -> o{optIdleTimeout = n}) "<sec>")
         "give up a connection idle for this (0: never, default: 30)"
     , Option
         ['G']
         ["grace"]
-        (ReqArg (\n o -> o{optGrace = mfilter (>= 0) $ readMaybe n}) "<seconds>")
+        (ReqArg (numArg "grace" $ \n o -> o{optGrace = n}) "<sec>")
         "wait for connections after a stop (0: close at once, default: 30)"
     ]
 
 usage :: String
 usage = "Usage: tls-server [OPTION] addr port"
 
+-- | The usage, followed by the names of the groups.
+usageGroups :: String
+usageGroups = usage ++ "\n  <groups> = " ++ intercalate "," (map fst namedGroups)
+
 showUsageAndExit :: String -> IO a
-showUsageAndExit msg = do
-    putStrLn msg
-    putStrLn $ usageInfo usage options
-    exitWith $ ExitFailure 2
+showUsageAndExit = exitUsage usageGroups options
 
 serverOpts :: [String] -> IO (Options, [String])
-serverOpts argv =
-    case getOpt Permute options argv of
-        (o, n, []) -> return (foldl (flip id) defaultOptions o, n)
-        (_, _, errs) -> showUsageAndExit $ concat errs
+serverOpts = parseOpts usageGroups options defaultOptions
 
 main :: IO ()
-main = reportingIOErrors $ do
+main = reportingErrors tlsError $ do
     hSetBuffering stdout NoBuffering
     args <- getArgs
     (Options{..}, ips) <- serverOpts args
     (host, port) <- case ips of
         [h, p] -> return (h, p)
         _ -> showUsageAndExit "cannot recognize <addr> and <port>\n"
-    idleTimeout <-
-        maybe (showUsageAndExit "--idle-timeout takes seconds") return optIdleTimeout
-    grace <- maybe (showUsageAndExit "--grace takes seconds") return optGrace
     let groups = fromMaybe defaultGroups optGroups
         defaultGroups
             | optUseWeakCiphers = supportedGroups defaultSupported
@@ -181,19 +176,14 @@ main = reportingIOErrors $ do
         -- groups given with -g go there too.  Without -g, the default
         -- preference stands.
         groupsTLS13 = maybe (supportedGroupsTLS13 defaultSupported) (: []) optGroups
-    when (null groups) $ do
-        putStrLn "Error: unsupported groups"
-        exitFailure
     smgr <- newSessionManager
-    Right cred@(!_cc, !_priv) <- credentialLoadX509 optCertFile optKeyFile
-    mstore <- do
-        mstore' <- case optTrustedAnchor of
-            Nothing -> Just <$> getSystemCertificateStore
-            Just file -> readCertificateStore file
-        when (isNothing mstore') $ do
-            putStrLn "Error: cannot set trusted anchor"
-            exitFailure
-        return mstore'
+    cred@(!_cc, !_priv) <-
+        credentialLoadX509 optCertFile optKeyFile
+            >>= either (exitError . (("cannot load " ++ optCertFile ++ ": ") ++)) return
+    store <- case optTrustedAnchor of
+        Nothing -> getSystemCertificateStore
+        Just file ->
+            readCertificateStore file >>= maybe (exitError $ "cannot read " ++ file) return
     ech <- case optECHKeyFile of
         Nothing -> case optECHConfigFile of
             Nothing -> return ([], [])
@@ -201,8 +191,10 @@ main = reportingIOErrors $ do
         Just ekeyf -> case optECHConfigFile of
             Nothing -> showUsageAndExit "must specify ECH config file, too"
             Just ecnff -> do
-                ekey <- loadECHSecretKeys [ekeyf]
-                ecnf <- loadECHConfigList ecnff
+                ekey <- loadECHSecretKeys [ekeyf] `E.catch` broken ekeyf
+                ecnf <-
+                    loadECHConfigList ecnff
+                        `E.catches` [E.Handler (broken ecnff), E.Handler (short ecnff)]
                 return (ekey, ecnf)
     let keyLog = getLogger optKeyLogFile
         printError
@@ -216,16 +208,21 @@ main = reportingIOErrors $ do
     stopping <- newTVarIO False
     let stop = readTVar stopping >>= check
         after n = (stop `orElse`) <$> deadline n
-        giveUp = GiveUp{idle = after idleTimeout, within = after}
+        giveUp = GiveUp{idle = after optIdleTimeout, within = after}
         -- The first signal stops the server gracefully, a second one
         -- ends the process.
         settings =
             defaultServerSettings
                 { settingsInstallShutdownHandler = \stopServer ->
                     onInterrupt $ do
+                        hPutStrLn stderr "stopping"
                         atomically $ writeTVar stopping True
                         stopServer
-                , settingsGracefulShutdownTimeout = Just grace
+                , settingsGracefulShutdownTimeout = Just optGrace
+                , settingsOnException = \peer e ->
+                    when optDebugLog $
+                        hPutStrLn stderr $
+                            maybe "" ((++ ": ") . show) peer ++ show e
                 }
     runTCPServerWithSettings settings (Just host) port $ \sock -> do
         let sparams =
@@ -237,7 +234,7 @@ main = reportingIOErrors $ do
                     smgr
                     keyLog
                     optClientAuth
-                    mstore
+                    store
                     ech
                     printError
                     traceKey
@@ -262,6 +259,14 @@ main = reportingIOErrors $ do
                 server ctx giveUp optShow
                 -- close_notify is sent even when stopping
                 deadline 3 >>= byeWith ctx
+    hPutStrLn stderr "stopped"
+
+-- | A broken ECH file, which the parser reports with 'error'.
+broken :: FilePath -> E.ErrorCall -> IO a
+broken file _ = exitError $ file ++ " is broken"
+
+short :: FilePath -> BufferOverrun -> IO a
+short file _ = exitError $ file ++ " is broken"
 
 getServerParams
     :: Credentials
@@ -271,13 +276,13 @@ getServerParams
     -> SessionManager
     -> (String -> IO ())
     -> Bool
-    -> Maybe CertificateStore
+    -> CertificateStore
     -> ([(Word8, ByteString)], ECHConfigList)
     -> (String -> IO ())
     -> (String -> IO ())
     -> Maybe HostName
     -> ServerParams
-getServerParams creds weak groups groupsTLS13 sm keyLog clientAuth mstore (ekey, ecnf) printError traceKey mname =
+getServerParams creds weak groups groupsTLS13 sm keyLog clientAuth store (ekey, ecnf) printError traceKey mname =
     defaultParamsServer
         { serverSupported = supported
         , serverShared = shared
@@ -293,9 +298,7 @@ getServerParams creds weak groups groupsTLS13 sm keyLog clientAuth mstore (ekey,
         defaultShared
             { sharedCredentials = creds
             , sharedSessionManager = sm
-            , sharedCAStore = case mstore of
-                Just store -> store
-                Nothing -> sharedCAStore defaultShared
+            , sharedCAStore = store
             , sharedECHConfigList = ecnf
             , sharedLimit =
                 defaultLimit
@@ -318,11 +321,10 @@ getServerParams creds weak groups groupsTLS13 sm keyLog clientAuth mstore (ekey,
     hooks =
         defaultServerHooks
             { onALPNClientSuggest = Just $ chooseALPN weak
-            , onClientCertificate = case mstore of
-                Nothing -> onClientCertificate defaultServerHooks
-                Just _
-                    | weak -> acceptEmptyCertificate
-                    | otherwise ->
+            , onClientCertificate =
+                if weak
+                    then acceptEmptyCertificate
+                    else
                         validateClientCertificate (sharedCAStore shared) (sharedValidationCache shared)
             , onServerNameIndication = checkServerName mname
             }
