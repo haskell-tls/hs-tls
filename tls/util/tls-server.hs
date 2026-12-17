@@ -43,6 +43,7 @@ data Options = Options
     , optUseWeakCiphers :: Bool
     , optServerName :: Maybe HostName
     , optIdleTimeout :: Maybe Int
+    , optGrace :: Maybe (Maybe Int)
     }
     deriving (Show)
 
@@ -63,6 +64,7 @@ defaultOptions =
         , optUseWeakCiphers = False
         , optServerName = Nothing
         , optIdleTimeout = Just 30
+        , optGrace = Nothing
         }
 
 options :: [OptDescr (Options -> Options)]
@@ -137,6 +139,11 @@ options =
         ["idle-timeout"]
         (ReqArg (\n o -> o{optIdleTimeout = readMaybe n}) "<seconds>")
         "give up on a client silent for this long (default 30, none with 0)"
+    , Option
+        ['G']
+        ["grace"]
+        (ReqArg (\n o -> o{optGrace = Just $ readMaybe n}) "<seconds>")
+        "on a stop, kill connections still there after this (default: wait)"
     ]
 
 usage :: String
@@ -164,6 +171,10 @@ main = reportingIOErrors $ do
         _ -> showUsageAndExit "cannot recognize <addr> and <port>\n"
     idleTimeout <-
         maybe (showUsageAndExit "--idle-timeout takes seconds") return optIdleTimeout
+    grace <- case optGrace of
+        Nothing -> return Nothing
+        Just Nothing -> showUsageAndExit "--grace takes seconds"
+        Just g -> return g
     let groups = fromMaybe defaultGroups optGroups
         defaultGroups
             | optUseWeakCiphers = supportedGroups defaultSupported
@@ -217,6 +228,7 @@ main = reportingIOErrors $ do
                     onInterrupt $ do
                         atomically $ writeTVar stopping True
                         stopServer
+                , settingsGracefulShutdownTimeout = grace
                 }
     runTCPServerWithSettings settings (Just host) port $ \sock -> do
         let sparams =

@@ -374,11 +374,13 @@ runTLS
     -> Aux
     -> (Aux -> Context -> IO a)
     -> IO a
-runTLS Options{..} cparams aux0 action =
-    runTCPClientWithSettings settings (auxAuthority aux0) (auxPort aux0) $ \sock -> do
-        expired <- deadline $ fromMaybe 0 optTimeout
-        let giveUp = auxGiveUp aux0 `orElse` (TimedOut <$ expired)
-            aux = aux0{auxGiveUp = giveUp}
+runTLS Options{..} cparams aux0 action = do
+    addr <- resolve Stream (Just $ auxAuthority aux0) (auxPort aux0) [AI_ADDRCONFIG] select
+    -- the timeout and Ctrl-C also give up connecting
+    expired <- deadline $ fromMaybe 0 optTimeout
+    let giveUp = auxGiveUp aux0 `orElse` (TimedOut <$ expired)
+        aux = aux0{auxGiveUp = giveUp}
+    E.bracket (openClientSocketWith [] addr giveUp >>= orExit) close $ \sock -> do
         ctx <- contextNew sock cparams
         when optDebugLog $
             contextHookSetLogging
@@ -402,10 +404,6 @@ runTLS Options{..} cparams aux0 action =
             [] -> error "IPv6 address is not available"
             ai : _ -> ai
         | otherwise = NE.head addrs
-    settings =
-        defaultSettings
-            { settingsSelectAddrInfo = select
-            }
 
 modifyClientParams
     :: ClientParams -> [(SessionID, SessionData)] -> Bool -> ClientParams
