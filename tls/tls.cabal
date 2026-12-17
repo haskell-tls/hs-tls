@@ -161,6 +161,7 @@ executable tls-server
         crypton-x509-store,
         crypton-x509-system,
         ech-config,
+        network,
         network-byte-order,
         network-run >=0.9 && <0.10,
         stm,

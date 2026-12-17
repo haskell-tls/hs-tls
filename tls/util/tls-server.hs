@@ -12,6 +12,7 @@ import qualified Data.Map.Strict as M
 import Data.X509.CertificateStore
 import Network.ByteOrder (BufferOverrun)
 import Network.Run.TCP
+import Network.Socket (gracefulClose)
 import Network.TLS
 import Network.TLS.ECH.Config
 import Network.TLS.Extra.Cipher
@@ -219,6 +220,8 @@ main = reportingErrors tlsError $ do
                         atomically $ writeTVar stopping True
                         stopServer
                 , settingsGracefulShutdownTimeout = Just optGrace
+                , -- An alert reaches a client still sending, not a reset.
+                  settingsClose = \s -> gracefulClose s 5000
                 , settingsOnException = \peer e ->
                     when optDebugLog $
                         hPutStrLn stderr $
