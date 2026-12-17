@@ -470,7 +470,7 @@ sendGated ctx tls13 d = do
 -- If so, 'sendData' sends early data until the Finished.  Known when
 -- 'handshake' returns.
 --
--- @since 2.7.0
+-- @since 2.7.1
 isEarlyDataOffered :: MonadIO m => Context -> m Bool
 isEarlyDataOffered ctx = liftIO $ do
     role <- usingState_ ctx getRole
@@ -487,7 +487,7 @@ isEarlyDataOffered ctx = liftIO $ do
 -- 'allowSendAfterRejectedEarlyData' is called.  The application then
 -- starts over in 1-RTT.
 --
--- @since 2.7.0
+-- @since 2.7.1
 earlyDataRejectedSTM :: Context -> STM Bool
 earlyDataRejectedSTM ctx = readTVar (ctxEarlyDataEnd ctx) >>= maybe retry return
 
@@ -496,7 +496,7 @@ earlyDataRejectedSTM ctx = readTVar (ctxEarlyDataEnd ctx) >>= maybe retry return
 -- rejected, or before the Finished.  A 'sendData' waiting at the limit
 -- of early data still drops the rest.
 --
--- @since 2.7.0
+-- @since 2.7.1
 allowSendAfterRejectedEarlyData :: MonadIO m => Context -> m ()
 allowSendAfterRejectedEarlyData ctx =
     liftIO $ modifyTLS13State ctx $ \st -> st{tls13stSendGated = False}

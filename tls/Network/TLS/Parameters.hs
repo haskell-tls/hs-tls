@@ -199,7 +199,7 @@ data ClientParams = ClientParams
     --
     -- Default: 'True'
     --
-    -- @since 2.7.0
+    -- @since 2.7.1
     , clientUseECH :: Bool
     -- ^ Enabling Encrypted Client Hello.
     -- If 'sharedECHConfigList' is null, a greasing ECH extension is sent.
