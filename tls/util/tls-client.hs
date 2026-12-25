@@ -241,6 +241,7 @@ main = reportingErrors tlsError $ do
             broken = exitError $ ecnff ++ " is broken"
             unreadable (_ :: E.IOException) = broken
             short (_ :: BufferOverrun) = broken
+    keyLog <- getLogger optKeyLogFile
     let cparams =
             getClientParams
                 opts
@@ -250,6 +251,7 @@ main = reportingErrors tlsError $ do
                 mstore
                 onCertReq
                 echConfList
+                keyLog
                 debug
                 traceKey
         client
@@ -413,8 +415,9 @@ getClientParams
     -> ECHConfigList
     -> (String -> IO ())
     -> (String -> IO ())
+    -> (String -> IO ())
     -> ClientParams
-getClientParams Options{..} serverName port sm mstore onCertReq echConfList printError traceKey =
+getClientParams Options{..} serverName port sm mstore onCertReq echConfList keyLog printError traceKey =
     (defaultParamsClient serverName (C8.pack port))
         { clientSupported = supported
         , clientUseServerNameIndication = True
@@ -456,7 +459,7 @@ getClientParams Options{..} serverName port sm mstore onCertReq echConfList prin
                 (\_ _ _ -> return ())
     debug =
         defaultDebugParams
-            { debugKeyLogger = getLogger optKeyLogFile
+            { debugKeyLogger = keyLog
             , debugError = printError
             , debugTraceKey = traceKey
             }

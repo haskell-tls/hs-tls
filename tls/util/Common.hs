@@ -21,6 +21,7 @@ module Common (
     reportingErrors,
 ) where
 
+import Control.Concurrent (newMVar, withMVar)
 import Control.Concurrent.STM
 import qualified Control.Exception as E
 import Network.TLS hiding (HostName)
@@ -68,9 +69,13 @@ split c s = case break (c ==) s of
     (s', "") -> [s']
     (s', _ : rs) -> s' : split c rs
 
-getLogger :: Maybe FilePath -> (String -> IO ())
-getLogger Nothing = \_ -> return ()
-getLogger (Just file) = \msg -> appendFile file (msg ++ "\n")
+-- | Logging keys to the file if given.  One at a time: a file being
+-- written cannot be opened again.
+getLogger :: Maybe FilePath -> IO (String -> IO ())
+getLogger Nothing = return $ \_ -> return ()
+getLogger (Just file) = do
+    lock <- newMVar ()
+    return $ \msg -> withMVar lock $ \_ -> appendFile file (msg ++ "\n")
 
 getInfo :: Context -> IO Information
 getInfo ctx = do

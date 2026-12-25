@@ -197,8 +197,8 @@ main = reportingErrors tlsError $ do
                     loadECHConfigList ecnff
                         `E.catches` [E.Handler (broken ecnff), E.Handler (short ecnff)]
                 return (ekey, ecnf)
-    let keyLog = getLogger optKeyLogFile
-        printError
+    keyLog <- getLogger optKeyLogFile
+    let printError
             | optDebugLog = putStrLn
             | otherwise = \_ -> return ()
         traceKey
