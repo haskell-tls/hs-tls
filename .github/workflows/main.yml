@@ -21,15 +21,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os:  [ 'ubuntu-latest', 'macOS-latest', 'windows-latest' ]
+        os:  [ 'ubuntu-latest', 'macOS-latest' ]
         ghc: [ '9.2', '9.4', '9.6', '9.8', '9.10', '9.12' ]
-        # Linux carries the compiler range; Windows keeps the oldest and the
-        # newest, macOS only the oldest.  They were what the wall clock was
-        # made of.  A Windows job takes eight to twelve minutes against
-        # Linux's three, and there were six of them.  GitHub runs at most
-        # five macOS jobs at once, so the sixth waited for a slot -- in one
-        # run measured here it started fourteen hours after the others and
-        # decided by itself when the workflow ended.
+        # Linux carries the compiler range; Windows keeps one job, as network
+        # 4.0 takes only GHC 9.12.5 or later in 9.12, or 9.14.2 or later there,
+        # and macOS only the oldest.  They were what the wall clock was made
+        # of.  A Windows job takes eight to twelve minutes against Linux's
+        # three.  GitHub runs at most five macOS jobs at once, so the sixth
+        # waited for a slot -- in one run measured here it started fourteen
+        # hours after the others and decided by itself when the workflow ended.
         #
         # What is platform-specific here is the socket handling, which does
         # not vary by compiler.  Windows stays in the matrix because
@@ -50,10 +50,8 @@ jobs:
           - { os: macOS-latest,   ghc: '9.8'  }
           - { os: macOS-latest,   ghc: '9.10' }
           - { os: macOS-latest,   ghc: '9.12' }
-          - { os: windows-latest, ghc: '9.4'  }
-          - { os: windows-latest, ghc: '9.6'  }
-          - { os: windows-latest, ghc: '9.8'  }
-          - { os: windows-latest, ghc: '9.10' }
+        include:
+          - { os: windows-latest, ghc: '9.12.5' }
 
     env:
       cache-name: cabal-ghc
