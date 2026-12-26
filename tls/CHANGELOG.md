@@ -4,6 +4,8 @@
 
 * tls-server: close gracefully and bound a request.
   [#713](https://github.com/haskell-tls/hs-tls/pull/713)
+* Require network 4.0 on Windows.
+  [#714](https://github.com/haskell-tls/hs-tls/pull/714)
 
 ## Version 2.7.1
 
