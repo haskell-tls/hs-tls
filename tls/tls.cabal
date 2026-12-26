@@ -142,6 +142,9 @@ library
         unix-time >=0.4.11 && <0.7,
         zlib >=0.7 && <0.8
 
+    if os(windows)
+        build-depends: network >=4.0
+
 executable tls-server
     main-is:            tls-server.hs
     hs-source-dirs:     util

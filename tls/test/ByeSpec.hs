@@ -95,18 +95,17 @@ spec = describe "bye" $ do
 #endif
 
     it "gives up on a send over a socket" $ do
-#if defined(mingw32_HOST_OS)
-        -- The send does not wait for a reader there.
-        pendingWith "Windows does not fill the send buffer"
-#elif MIN_VERSION_network(3,2,12)
+#if MIN_VERSION_network(3,2,12)
         (cs, ss) <- N.socketPair N.AF_UNIX N.Stream N.defaultProtocol
         case getBackendSendWith cs of
             Nothing -> expectationFailure "a socket should be able to give up"
             Just (SendWith sendWith) -> do
-                -- Nobody reads, so the send buffer fills up.
+                -- Nobody reads, so the send buffer fills up.  Not with one
+                -- large send: Windows takes it whole.
                 late <- registerDelay 100000
-                sendWith (B.replicate 16000000 0) (readTVar late >>= check)
-                    `shouldReturn` Left ()
+                let giveUp = readTVar late >>= check
+                    fill = sendWith (B.replicate 100000 0) giveUp >>= either return (const fill)
+                timeout 5000000 fill `shouldReturn` Just ()
         N.close cs
         N.close ss
 #else

@@ -51,8 +51,6 @@ spec = describe "giving up" $ do
             r' <- timeout 5000000 $ E.try @TLSException (recvData sCtx)
             fmap isLeft r' `shouldBe` Just True
 
-#if !defined(mingw32_HOST_OS)
-    -- On Windows, 'timeout' does not interrupt a receive on a socket.
     it "recvDataWith gives up inside a record with a give-up which fires once" $
         withPair $ \(_, cs) (sCtx, _) -> do
             let drain = timeout 200000 (NB.recv cs 4096) >>= mapM_ (const drain)
@@ -65,7 +63,6 @@ spec = describe "giving up" $ do
                 r `shouldBe` Just (Right (Left ()))
             -- not taken as a short record, which is answered with an alert
             timeout 200000 (NB.recv cs 100) `shouldReturn` Nothing
-#endif
 
     it "recvDataWith gives up waiting for another reader" $
         withPair $ \(cCtx, _) (sCtx, _) ->
@@ -86,7 +83,6 @@ spec = describe "giving up" $ do
             r <- timeout 5000000 (handshakeWith sCtx =<< lateBy 100000)
             r `shouldBe` Just (Left ())
             readTVarIO errors `shouldReturn` []
-            -- EOF rather than a timeout, which Windows cannot take for a receive
             N.close ss
             timeout 5000000 (NB.recv cs 1024) `shouldReturn` Just ""
 
@@ -118,7 +114,6 @@ spec = describe "giving up" $ do
             timeout 5000000 (sendData sCtx "def") `shouldReturn` Just ()
             timeout 5000000 (recvData cCtx) `shouldReturn` Just "def"
 
-#if !defined(mingw32_HOST_OS)
     it "sendDataWith gives up on a peer which does not read" $
         withPair $ \_ (sCtx, _) -> do
             timeout 5000000 (sendDataWith sCtx big =<< lateBy 100000)
@@ -199,7 +194,6 @@ spec = describe "giving up" $ do
             timeout 5000000 (concurrently_ (handshake cCtx) (handshake sCtx)) `shouldReturn` Just ()
             sendData cCtx "hello"
             timeout 5000000 (recvData sCtx) `shouldReturn` Just "hello"
-#endif
 #else
     it "needs network 3.2.12 or later" $ pendingWith "network < 3.2.12"
 #endif
