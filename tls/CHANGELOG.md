@@ -8,6 +8,8 @@
   [#716](https://github.com/haskell-tls/hs-tls/pull/716)
 * Fix resumption and tickets where the configuration differs.
   [#717](https://github.com/haskell-tls/hs-tls/pull/717)
+* Read on after user_canceled and refuse duplicate extensions.
+  [#718](https://github.com/haskell-tls/hs-tls/pull/718)
 
 ## Version 2.7.2
 
