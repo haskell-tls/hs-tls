@@ -127,7 +127,12 @@ sendClientHello' cparams ctx Groups{..} crand (pskInfo, rtt0info, rtt0) = do
                 }
     setMyRecordLimit ctx $ limitRecordSize $ sharedLimit $ ctxShared ctx
     extensions0 <- catMaybes <$> getExtensions
-    let extensions1 = sharedHelloExtensions (clientShared cparams) ++ extensions0
+    let sharedExts = sharedHelloExtensions $ clientShared cparams
+        -- dupCompExts requires that ECH and SNI come first.
+        (echSniExts, otherExts) = span isEchOrSni extensions0
+        extensions1
+            | isJust mEchParams = echSniExts ++ sharedExts ++ otherExts
+            | otherwise = sharedExts ++ extensions0
     extensions <- adjustPreSharedKeyExt extensions1 $ mkClientHello extensions1
     let ch0 = mkClientHello extensions
     updateTranscriptHashI ctx "ClientHelloI" $ encodeHandshake $ ClientHello ch0
@@ -173,6 +178,8 @@ sendClientHello' cparams ctx Groups{..} crand (pskInfo, rtt0info, rtt0) = do
                 (supportedHPKE $ clientSupported cparams)
                 (sharedECHConfigList $ clientShared cparams)
         | otherwise = Nothing
+
+    isEchOrSni (ExtensionRaw eid _) = eid `elem` [EID_EncryptedClientHello, EID_ServerName]
 
     -- List of extensions to send in ClientHello, ordered such that we never
     -- terminate with a zero-length extension.  Some buggy implementations
