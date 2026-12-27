@@ -37,6 +37,11 @@ spec = do
         prop "can handshake with TLS 1.3 0RTT -> PSK" handshake13_0rtt_fallback
         prop "can handshake with TLS 1.3 EC groups" handshake13_ec
         prop "can handshake with TLS 1.3 FFDHE groups" handshake13_ffdhe
+        prop "can handshake with sharedHelloExtensions" $
+            shared_extensions [X25519] FullHandshake
+        prop "can handshake with sharedHelloExtensions HRR" $
+            shared_extensions [P256, X25519] HelloRetryRequest
+        prop "can handshake with sharedHelloExtensions PSK" shared_extensions_psk
     describe "ECH greasing" $ do
         prop "sends greasing ECH" handshake13_greasing
         prop "sends greasing ECH HRR" handshake13_greasing_hrr
@@ -489,6 +494,25 @@ echParams (CSP13 (cli, srv)) =
         ( cli{clientSupported = supported [X25519]}
         , srv{serverSupported = (supported [X25519]){supportedGroupsTLS13 = [[X25519]]}}
         )
+
+-- QUIC sends its transport parameters in this way.
+withSharedExtensions
+    :: (ClientParams, ServerParams) -> (ClientParams, ServerParams)
+withSharedExtensions (cli, srv) =
+    (cli{clientShared = (clientShared cli){sharedHelloExtensions = exts}}, srv)
+  where
+    exts = [ExtensionRaw EID_QuicTransportParameters "abc", ExtensionRaw (ExtensionID 0xfff0) ""]
+
+shared_extensions :: [Group] -> HandshakeMode13 -> CSP13 -> IO ()
+shared_extensions groups mode csp = runTLSSimple13ECH params mode
+  where
+    (cli, srv) = withSharedExtensions $ echParams csp
+    params = (cli{clientSupported = supported groups}, srv)
+
+shared_extensions_psk :: CSP13 -> IO ()
+shared_extensions_psk csp = do
+    (params, session) <- establish runTLSSimple13ECH $ withSharedExtensions $ echParams csp
+    runTLSSimple13ECH (setPairParamsSessionResuming session params) PreSharedKey
 
 -- A session with a ticket, and the parameters it was made with.
 establish
