@@ -712,8 +712,7 @@ recvData12 ctx = do
     process (Handshake [hr@HelloRequest] [b]) =
         renegotiate ctx (hr, b) >> recvData12 ctx
     -- UserCanceled should be followed by a close_notify.
-    -- fixme: is it safe to call recvData12?
-    process (Alert [(AlertLevel_Warning, UserCanceled)]) = return B.empty
+    process (Alert [(AlertLevel_Warning, UserCanceled)]) = recvData12 ctx
     process (Alert [(AlertLevel_Warning, CloseNotify)]) = setCloseNotify ctx >> tryBye ctx >> return B.empty
     process (Alert [(AlertLevel_Fatal, desc)]) = do
         setEOF ctx
@@ -762,7 +761,7 @@ recvData13 ctx = do
     -- RFC 9846 Section 6: the level is ignored.  Alerts other than the
     -- closure ones are error alerts, even at the warning level.
     -- UserCanceled MUST be followed by a CloseNotify.
-    process (Alert13 [(_, UserCanceled)]) = return B.empty
+    process (Alert13 [(_, UserCanceled)]) = recvData13 ctx
     process (Alert13 [(_, CloseNotify)]) = setCloseNotify ctx >> tryBye ctx >> return B.empty
     process (Alert13 [(_, desc)]) = do
         setEOF ctx

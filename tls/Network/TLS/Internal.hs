@@ -12,6 +12,7 @@ module Network.TLS.Internal (
     module Network.TLS.Wire,
     module Network.TLS.X509,
     sendPacket12,
+    sendPacket13,
     recvPacket12,
     makeCipherShowPretty,
     paddingIsValid,
@@ -22,6 +23,7 @@ import Data.IORef
 import Network.TLS.Core (recvPacket12, sendPacket12)
 import Network.TLS.Extension
 import Network.TLS.Extra.Cipher
+import Network.TLS.IO (sendPacket13)
 import Network.TLS.IO.Decode
 import Network.TLS.IO.Encode
 import Network.TLS.Packet
