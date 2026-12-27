@@ -231,10 +231,15 @@ processServerHello cparams ctx (ServerHello sh@SH{..}) = do
             updateContext13 ctx usedCipher isHRR
             updateTranscriptHashI ctx "ServerHelloI" $ encodeHandshake $ ServerHello sh
         else do
-            let resumingSession = case clientSessions cparams of
-                    (_, sessionData) : _ ->
-                        if shSession == clientSession then Just sessionData else Nothing
-                    _ -> Nothing
+            -- An empty session ID resumes nothing, even if ours was empty.
+            let resumingSession
+                    | shSession /= Session Nothing && shSession == clientSession =
+                        snd <$> clientSession12 cparams
+                    | otherwise = Nothing
+            -- RFC 5246 Section 7.4.1.3: the cipher is that of the session.
+            when (maybe False ((/= cipherID usedCipher) . sessionCipher) resumingSession) $
+                throwCore $
+                    Error_Protocol "server resumes a session with another cipher" IllegalParameter
 
             usingState_ ctx $ do
                 setSession shSession

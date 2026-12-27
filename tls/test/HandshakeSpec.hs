@@ -238,6 +238,20 @@ spec = do
             "rejects resuming a TLS 1.2 session without its cipher"
             handshake12_session_resumption_cipher_missing
         prop "can resume session ticket with TLS 1.2" handshake12_session_ticket
+        prop
+            "resumes with the cipher of the TLS 1.2 session"
+            handshake12_resumption_cipher
+        prop
+            "refuses another cipher on a TLS 1.2 resumption"
+            handshake12_resumption_other_cipher
+        prop
+            "keeps SNI when it does not resume a TLS 1.2 session"
+            handshake12_resumption_other_sni
+        prop "can decline to issue a TLS 1.2 ticket" handshake12_ticket_declined
+        prop
+            "does not take an empty session ID for a resumption"
+            handshake12_empty_session_id
+        prop "does not offer a session without EMS" handshake12_no_ems_session
         it "sends no session ticket to a TLS 1.2 client that did not ask" $
             handshake12_session_ticket_unoffered
         prop "can handshake with TLS 1.3 Full" handshake13_full
@@ -246,6 +260,10 @@ spec = do
         it "does not resume a TLS 1.2 session with a TLS 1.3 PSK" $
             handshake13_psk_tls12_session
         prop "can handshake with TLS 1.3 PSK ticket" handshake13_psk_ticket
+        prop
+            "can handshake with a PSK of a group no longer supported"
+            handshake13_psk_group_removed
+        prop "issues no ticket without supportedSession" handshake13_no_session
         prop "can handshake with TLS 1.3 PSK -> HRR" handshake13_psk_fallback
         it "binds the PSK to the transcript after HRR" handshake13_psk_hrr_binder
         prop "can handshake with TLS 1.3 0RTT" handshake13_0rtt
@@ -2522,6 +2540,129 @@ handshake12_session_ticket (CSP12 plainParams) = do
 
     runTLSPredicate params2 (maybe False infoTLS12Resumption)
 
+-- | A session established with the parameters, which are returned with its
+-- session managers.
+establishSession
+    :: (ClientParams, ServerParams)
+    -> IO ((ClientParams, ServerParams), (SessionID, SessionData))
+establishSession params0 = do
+    sessionRefs <- twoSessionRefs
+    let params = setPairParamsSessionManagers (twoSessionManagers sessionRefs) params0
+    runTLSSimple params
+    sessionParams <- readClientSessionRef sessionRefs
+    expectJust "session param should be Just" sessionParams
+    return (params, fromJust sessionParams)
+
+resumedWith :: Bool -> Cipher -> Maybe Information -> Bool
+resumedWith resumed cipher =
+    maybe False $ \i -> infoTLS12Resumption i == resumed && infoCipher i == cipher
+
+cipher12A, cipher12B :: Cipher
+cipher12A = cipher_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+cipher12B = cipher_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+
+-- The client offers both ciphers, and the server prefers the first given.
+pairParams12 :: [Cipher] -> CSP12 -> (ClientParams, ServerParams)
+pairParams12 serverCiphers (CSP12 (cparams, sparams)) =
+    ( cparams{clientSupported = supported [cipher12A, cipher12B]}
+    , withServerCiphers serverCiphers sparams
+    )
+  where
+    supported ciphers =
+        defaultSupported{supportedVersions = [TLS12], supportedCiphers = ciphers}
+
+withServerCiphers :: [Cipher] -> ServerParams -> ServerParams
+withServerCiphers ciphers sparams =
+    sparams
+        { serverSupported =
+            defaultSupported{supportedVersions = [TLS12], supportedCiphers = ciphers}
+        }
+
+-- RFC 5246 Section 7.4.1.3: cipher_suite is that of the session resumed.
+handshake12_resumption_cipher :: CSP12 -> IO ()
+handshake12_resumption_cipher csp = do
+    (params, session) <- establishSession $ pairParams12 [cipher12A, cipher12B] csp
+    let (cparams, sparams) = setPairParamsSessionResuming session params
+        run ciphers = runTLSPredicate (cparams, withServerCiphers ciphers sparams)
+    run [cipher12B, cipher12A] $ resumedWith True cipher12A
+    -- The server does not support it any more.
+    run [cipher12B] $ resumedWith False cipher12B
+
+handshake12_resumption_other_cipher :: CSP12 -> IO ()
+handshake12_resumption_other_cipher csp = do
+    (params, session) <- establishSession $ pairParams12 [cipher12A, cipher12B] csp
+    let other (ServerHello sh) = pure $ ServerHello sh{shCipher = CipherId (cipherID cipher12B)}
+        other hs = pure hs
+    withPairContextWith (id, id) (setPairParamsSessionResuming session params) $ \(cctx, sctx) -> do
+        contextHookSetHandshakeRecv cctx other
+        concurrently_
+            (handshake sctx `shouldThrow` anyTLSException)
+            (handshake cctx `shouldThrow` serverRejectedMissingCipher)
+
+-- The client is made to offer a session of another server name.
+handshake12_resumption_other_sni :: CSP12 -> IO ()
+handshake12_resumption_other_sni csp = do
+    ((cparams, sparams), (sid, sdata)) <-
+        establishSession $ named "a.example" $ pairParams12 [cipher12A] csp
+    let session = (sid, sdata{sessionClientSNI = Just "b.example"})
+        params = named "b.example" $ setPairParamsSessionResuming session (cparams, sparams)
+        check ctx = do
+            handshake ctx
+            minfo <- contextGetInformation ctx
+            minfo `shouldSatisfy` resumedWith False cipher12A
+            getClientSNI ctx `shouldReturn` Just "b.example"
+    runTLSSuccess params check check
+  where
+    named name (c, s) = (c{clientServerIdentification = (name, "")}, s)
+
+-- RFC 5077 Section 3.3: a zero-length ticket is sent if none is issued after
+-- session_ticket in ServerHello.
+handshake12_ticket_declined :: CSP12 -> IO ()
+handshake12_ticket_declined csp = runTLSSimple (cparams, sparams')
+  where
+    (cparams, sparams) = pairParams12 [cipher12A] csp
+    sparams' =
+        sparams
+            { serverShared =
+                (serverShared sparams)
+                    { sharedSessionManager = noSessionManager{sessionUseTicket = True}
+                    }
+            }
+
+-- A server which returns no session ID to a client with nothing to resume
+-- in TLS 1.2.
+handshake12_empty_session_id :: CSP12 -> IO ()
+handshake12_empty_session_id csp = do
+    ((cparams, sparams), (sid, sdata)) <- establishSession $ pairParams12 [cipher12A] csp
+    let session = (sid, sdata{sessionVersion = TLS13, sessionFlags = []})
+        sparams' = withoutSession sparams
+        params = setPairParamsSessionResuming session (cparams, sparams')
+    runTLSPredicate params $ resumedWith False cipher12A
+
+-- With 'RequireEMS', neither the ID nor the ticket is offered.
+handshake12_no_ems_session :: CSP12 -> IO ()
+handshake12_no_ems_session csp = do
+    ((cparams, sparams), (sid, sdata)) <- establishSession $ pairParams12 [cipher12A] csp
+    forM_ [sid, B.replicate 100 1] $ \ident -> do
+        ref <- newIORef []
+        let session = (ident, sdata{sessionFlags = []})
+            params = setPairParamsSessionResuming session (cparams, withoutSession sparams)
+            record hs = modifyIORef ref (hs :) >> pure hs
+            server ctx = contextHookSetHandshakeRecv ctx record >> handshake ctx
+        runTLSSuccess params handshake server
+        offered <- readIORef ref
+        [chSession ch | ClientHello ch <- offered] `shouldBe` [Session Nothing]
+        [ bs
+            | ClientHello ch <- offered
+            , ExtensionRaw EID_SessionTicket bs <- chExtensions ch
+            , not (B.null bs)
+            ]
+            `shouldBe` []
+
+withoutSession :: ServerParams -> ServerParams
+withoutSession sparams =
+    sparams{serverSupported = (serverSupported sparams){supportedSession = False}}
+
 --------------------------------------------------------------
 
 handshake13_full :: CSP13 -> IO ()
@@ -2782,6 +2923,34 @@ handshake13_psk_tls12_session = do
     -- The key share is for the group of the earlier session, so no
     -- HelloRetryRequest, and the PSK is not used.
     runTLSSimple13 params2 FullHandshake
+
+pairParams13 :: [Group] -> CSP13 -> (ClientParams, ServerParams)
+pairParams13 groups (CSP13 (cparams, sparams)) =
+    ( cparams{clientSupported = supported}
+    , sparams{serverSupported = supported{supportedGroupsTLS13 = [groups]}}
+    )
+  where
+    supported =
+        defaultSupported
+            { supportedCiphers = [cipher13_AES_128_GCM_SHA256]
+            , supportedGroups = groups
+            }
+
+handshake13_psk_group_removed :: CSP13 -> IO ()
+handshake13_psk_group_removed csp = do
+    (params, session) <- establishSession $ pairParams13 [X25519, P256] csp
+    let (cparams, sparams) = setPairParamsSessionResuming session params
+        cparams' = cparams{clientSupported = (clientSupported cparams){supportedGroups = [P256]}}
+    runTLSSimple13 (cparams', sparams) PreSharedKey
+
+handshake13_no_session :: CSP13 -> IO ()
+handshake13_no_session csp = do
+    sessionRefs <- twoSessionRefs
+    let (cparams, sparams) =
+            setPairParamsSessionManagers (twoSessionManagers sessionRefs) $
+                pairParams13 [X25519] csp
+    runTLSSimple13 (cparams, withoutSession sparams) FullHandshake
+    readClientSessionRef sessionRefs `shouldReturn` Nothing
 
 handshake13_psk_ticket :: CSP13 -> IO ()
 handshake13_psk_ticket (CSP13 (cli, srv)) = do

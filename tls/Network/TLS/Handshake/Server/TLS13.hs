@@ -160,7 +160,7 @@ sendNewSessionTicket sparams ctx usedCipher exts applicationSecret sfSentTime = 
   where
     choice = makeCipherChoice TLS13 usedCipher
     rtt0max = serverEarlyDataSize sparams
-    sendNST = PSK_DHE_KE `elem` dhModes
+    sendNST = PSK_DHE_KE `elem` dhModes && supportedSession (serverSupported sparams)
 
     dhModes = case extensionLookup EID_PskKeyExchangeModes exts
         >>= extensionDecode MsgTClientHello of

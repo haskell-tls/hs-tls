@@ -1,5 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
+{-# LANGUAGE TupleSections #-}
 
 module Network.TLS.Handshake.Server.ServerHello12 (
     sendServerHello12,
@@ -36,8 +37,8 @@ sendServerHello12
     -> ClientHello
     -> IO (Maybe SessionData)
 sendServerHello12 sparams ctx (usedCipher, mcred) ch@CH{..} = do
-    resumeSessionData <- recoverSessionData ctx ch
-    case resumeSessionData of
+    resumeSession <- recoverSessionData ctx ch
+    case resumeSession of
         Nothing -> do
             serverSession <- newSession ctx
             usingState_ ctx $ setSession serverSession
@@ -46,21 +47,23 @@ sendServerHello12 sparams ctx (usedCipher, mcred) ch@CH{..} = do
             let ff = ServerHello sh : build [ServerHelloDone]
             sendPacket12 ctx $ Handshake ff []
             contextFlush ctx
-        Just sessionData -> do
+        Just (sessionData, sessCipher) -> do
             usingState_ ctx $ do
                 setSession chSession
                 setTLS12SessionResuming True
             restoreClientCertificate ctx sessionData
             sh <-
-                makeServerHello sparams ctx usedCipher mcred chExtensions chSession
+                makeServerHello sparams ctx sessCipher mcred chExtensions chSession
             sendPacket12 ctx $ Handshake [ServerHello sh] []
             let mainSecret = convert $ sessionSecret sessionData
             usingHState ctx $ setMainSecret TLS12 ServerRole mainSecret
             logKey ctx $ MainSecret mainSecret
             sendCCSandFinished ctx ServerRole
-    return resumeSessionData
+    return $ fst <$> resumeSession
 
-recoverSessionData :: Context -> ClientHello -> IO (Maybe SessionData)
+-- | The session to resume and its cipher, which is used again (RFC 5246
+--   Section 7.4.1.3).
+recoverSessionData :: Context -> ClientHello -> IO (Maybe (SessionData, Cipher))
 recoverSessionData ctx CH{..} = do
     serverName <- usingState_ ctx getClientSNI
     ems <- processExtendedMainSecret ctx TLS12 MsgTClientHello chExtensions
@@ -84,26 +87,22 @@ validateSession
     -> Maybe HostName
     -> Bool
     -> Maybe SessionData
-    -> IO (Maybe SessionData)
+    -> IO (Maybe (SessionData, Cipher))
 validateSession _ _ _ _ Nothing = return Nothing
-validateSession ctx ciphers sni ems m@(Just sd)
-    -- SessionData parameters are assumed to match the local server configuration
-    -- so we need to compare only to ClientHello inputs.  Abbreviated handshake
-    -- uses the same server_name than full handshake so the same
-    -- credentials (and thus ciphers) are available.
+validateSession ctx ciphers sni ems (Just sd)
     | TLS12 < sessionVersion sd = return Nothing -- fixme
     | CipherId (sessionCipher sd) `notElem` ciphers =
         throwCore $
             Error_Protocol "new cipher is different from the old one" IllegalParameter
-    | isJust sni && sessionClientSNI sd /= sni = do
-        usingState_ ctx clearClientSNI
-        return Nothing
+    | isJust sni && sessionClientSNI sd /= sni = return Nothing
     | ems && not emsSession = return Nothing
     | not ems && emsSession =
         let err = "client resumes an EMS session without EMS"
          in throwCore $ Error_Protocol err HandshakeFailure
-    | otherwise = return m
+    -- Nothing if the server no longer supports the cipher.
+    | otherwise = return $ (sd,) <$> findCipher (sessionCipher sd) localCiphers
   where
+    localCiphers = supportedCiphers $ ctxSupported ctx
     emsSession = SessionEMS `elem` sessionFlags sd
 
 sendServerFirstFlight
@@ -282,12 +281,8 @@ makeServerHello sparams ctx usedCipher mcred chExts session = do
             | ems = Just $ toExtensionRaw ExtendedMainSecret
             | otherwise = Nothing
 
-    -- RFC 5077 Section 3.2: the extension is sent only to a client that
-    -- sent it.
-    let useTicket = sessionUseTicket $ sharedSessionManager $ serverShared sparams
-        clientTicket = isJust $ extensionLookup EID_SessionTicket chExts
-        sessionTicketExt
-            | not resuming && useTicket && clientTicket =
+    let sessionTicketExt
+            | not resuming && issuesTicket12 sparams chExts =
                 Just $ toExtensionRaw $ SessionTicket ""
             | otherwise = Nothing
 

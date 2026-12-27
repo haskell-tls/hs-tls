@@ -10,7 +10,6 @@ import qualified Data.ByteString as B
 
 import Network.TLS.Context.Internal
 import Network.TLS.Crypto
-import Network.TLS.Extension
 import Network.TLS.Handshake.Common
 import Network.TLS.Handshake.Key
 import Network.TLS.Handshake.Server.Common
@@ -38,17 +37,16 @@ recvClientSecondFlight12 sparams ctx resumeSessionData = do
         Nothing -> do
             recvClientCCC sparams ctx
             mticket <- sessionEstablished ctx
-            -- RFC 5077 Section 3.3: NewSessionTicket is sent only after
-            -- the session_ticket extension in ServerHello, which only a
-            -- client that sent it gets.
-            clientTicket <-
-                maybe False (isJust . extensionLookup EID_SessionTicket . chExtensions . fst)
+            -- RFC 5077 Section 3.3: NewSessionTicket is sent if and only if
+            -- session_ticket is in ServerHello.  It is empty if no ticket is
+            -- issued after all.
+            issues <-
+                maybe False (issuesTicket12 sparams . chExtensions . fst)
                     <$> usingHState ctx getClientHello
-            case mticket of
-                Just ticket | clientTicket -> do
-                    let life = adjustLifetime $ serverTicketLifetime sparams
-                    sendPacket12 ctx $ Handshake [NewSessionTicket life ticket] []
-                _ -> return ()
+            when issues $ do
+                let life = adjustLifetime $ serverTicketLifetime sparams
+                    nst = maybe (NewSessionTicket 0 "") (NewSessionTicket life) mticket
+                sendPacket12 ctx $ Handshake [nst] []
             sendCCSandFinished ctx ServerRole
         Just _ -> do
             _ <- sessionEstablished ctx
