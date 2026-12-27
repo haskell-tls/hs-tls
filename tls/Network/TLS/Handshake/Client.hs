@@ -44,34 +44,32 @@ handshakeClient cparams ctx = do
     when (clientUseServerNameIndication cparams && any (> '\x7f') host) $
         throwCore $
             Error_Misc "non-ASCII host name: give an IDN in A-labels (Punycode)"
-    grps <- case clientSessions cparams of
-        [] ->
-            return $
-                Groups
-                    { grpsSupported = groupsSupported
-                    , grpsSelected = groupsSelected
-                    }
-        (_, sdata) : _ -> case sessionGroup sdata of
-            Nothing ->
-                -- TLS 1.2 or earlier
-                return $
-                    Groups
-                        { grpsSupported = groupsSupported -- for ciphers
-                        , grpsSelected = []
-                        }
-            Just grp
-                | grp `elem` groupsSupported -> do
-                    let supported = grp : filter (/= grp) groupsSupported
-                    return $
-                        Groups
-                            { grpsSupported = supported
-                            , grpsSelected = [grp]
-                            }
-                | otherwise -> throwCore $ Error_Misc "groupsSupported is incorrect"
     handshake cparams ctx grps Nothing
   where
     host = fst $ clientServerIdentification cparams
     groupsSupported = supportedGroups (ctxSupported ctx)
+    grps = case clientSessions cparams of
+        (_, sdata) : _ -> case sessionGroup sdata of
+            Nothing ->
+                -- TLS 1.2 or earlier
+                Groups
+                    { grpsSupported = groupsSupported -- for ciphers
+                    , grpsSelected = []
+                    }
+            Just grp
+                | grp `elem` groupsSupported ->
+                    Groups
+                        { grpsSupported = grp : filter (/= grp) groupsSupported
+                        , grpsSelected = [grp]
+                        }
+                -- No longer supported.  The PSK can be used with another.
+                | otherwise -> fullGroups
+        [] -> fullGroups
+    fullGroups =
+        Groups
+            { grpsSupported = groupsSupported
+            , grpsSelected = groupsSelected
+            }
     -- RFC 9846 Section 4.3.8: key shares follow "supported_groups" in its
     -- order, whatever the hook returns.
     groupsSelected =

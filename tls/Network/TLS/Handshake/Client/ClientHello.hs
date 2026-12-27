@@ -69,7 +69,6 @@ sendClientHello cparams ctx grps mparams pskinfo = do
   where
     highestVer = maximum $ supportedVersions $ ctxSupported ctx
     tls13 = highestVer >= TLS13
-    ems = supportedExtendedMainSecret $ ctxSupported ctx
 
     -- Client random and session in the second client hello for
     -- retry must be the same as the first one.
@@ -78,17 +77,11 @@ sendClientHello cparams ctx grps mparams pskinfo = do
         return crand
     generateClientHelloParams Nothing = do
         crand <- clientRandom ctx
-        let paramSession = case clientSessions cparams of
-                [] -> Session Nothing
-                (sidOrTkt, sdata) : _
-                    | sessionVersion sdata >= TLS13 -> Session Nothing
-                    -- RFC 9849 Section 6.1: no TLS 1.2 session with ECH.
-                    | clientOffersECH cparams -> Session Nothing
-                    | ems == RequireEMS && noSessionEMS -> Session Nothing
+        let paramSession = case clientSession12 cparams of
+                Nothing -> Session Nothing
+                Just (sidOrTkt, _)
                     | isTicket sidOrTkt -> Session $ Just $ toSessionID sidOrTkt
                     | otherwise -> Session (Just sidOrTkt)
-                  where
-                    noSessionEMS = SessionEMS `notElem` sessionFlags sdata
         -- In compatibility mode a client not offering a pre-TLS 1.3
         -- session MUST generate a new 32-byte value
         if tls13 && paramSession == Session Nothing && not (ctxQUICMode ctx)
@@ -264,13 +257,10 @@ sendClientHello' cparams ctx Groups{..} crand (pskInfo, rtt0info, rtt0) = do
         Just siz -> return $ Just $ toExtensionRaw $ RecordSizeLimit $ fromIntegral siz
 
     sessionTicketExt =
-        case clientSessions cparams of
-            -- A TLS 1.3 ticket goes only in pre_shared_key, which ECH encrypts.
-            (sidOrTkt, sdata) : _
-                | isTicket sidOrTkt
-                , sessionVersion sdata < TLS13
-                , not (clientOffersECH cparams) ->
-                    return $ Just $ toExtensionRaw $ SessionTicket sidOrTkt
+        -- A TLS 1.3 ticket goes only in pre_shared_key, which ECH encrypts.
+        case clientSession12 cparams of
+            Just (sidOrTkt, _)
+                | isTicket sidOrTkt -> return $ Just $ toExtensionRaw $ SessionTicket sidOrTkt
             _
                 | clientWantTicket cparams -> return $ Just $ toExtensionRaw $ SessionTicket ""
                 | otherwise -> return $ Nothing

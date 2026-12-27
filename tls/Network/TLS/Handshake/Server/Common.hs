@@ -13,6 +13,7 @@ module Network.TLS.Handshake.Server.Common (
     storePrivInfoServer,
     hashAndSignaturesInCommon,
     processRecordSizeLimit,
+    issuesTicket12,
 ) where
 
 import Control.Monad.State.Strict
@@ -29,6 +30,7 @@ import Network.TLS.Handshake.Key
 import Network.TLS.Handshake.State
 import Network.TLS.Imports
 import Network.TLS.Parameters
+import Network.TLS.Session
 import Network.TLS.State
 import Network.TLS.Struct
 import Network.TLS.Types (CipherId (..))
@@ -241,3 +243,10 @@ processRecordSizeLimit ctx chExts tls13 = do
                     -- protocol permits.
                     setMyRecordLimit ctx Nothing
                     return Nothing
+
+-- | Whether session_ticket is in ServerHello of TLS 1.2, which is only for
+--   a client that sent it (RFC 5077 Section 3.2).
+issuesTicket12 :: ServerParams -> [ExtensionRaw] -> Bool
+issuesTicket12 sparams chExts =
+    sessionUseTicket (sharedSessionManager $ serverShared sparams)
+        && isJust (extensionLookup EID_SessionTicket chExts)

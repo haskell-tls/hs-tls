@@ -12,6 +12,7 @@ module Network.TLS.Handshake.Client.Common (
     contextSync,
     clientSessions,
     clientOffersECH,
+    clientSession12,
 ) where
 
 import qualified Control.Exception as E
@@ -35,6 +36,7 @@ import Network.TLS.Packet hiding (getExtensions)
 import Network.TLS.Parameters
 import Network.TLS.State
 import Network.TLS.Struct
+import Network.TLS.Types (SessionFlag (..), SessionIDorTicket)
 import Network.TLS.Util (catchException)
 import Network.TLS.X509
 
@@ -391,6 +393,19 @@ clientSessions ClientParams{..} = filter sameSNI sessions
         | clientUseServerNameIndication && not (null host) = Just host
         | otherwise = Nothing
     sameSNI (_, sd) = sessionClientSNI sd == sni
+
+-- | The session to offer for TLS 1.2, by its ID or its ticket.  Not with
+--   ECH (RFC 9849 Section 6.1).
+clientSession12 :: ClientParams -> Maybe (SessionIDorTicket, SessionData)
+clientSession12 cparams = case clientSessions cparams of
+    ent@(_, sdata) : _
+        | sessionVersion sdata < TLS13
+        , not (clientOffersECH cparams)
+        , not (ems == RequireEMS && SessionEMS `notElem` sessionFlags sdata) ->
+            Just ent
+    _ -> Nothing
+  where
+    ems = supportedExtendedMainSecret $ clientSupported cparams
 
 -- | Real ECH, which must be accepted.  Without 'sharedECHConfigList',
 --   'clientUseECH' only adds a GREASE extension (RFC 9849 Section 6.2.1).
