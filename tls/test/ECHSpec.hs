@@ -3,10 +3,14 @@
 
 module ECHSpec (spec) where
 
+import Control.Concurrent.Async
+import Control.Monad
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Base64 as B64
+import qualified Data.ByteString.Char8 as C8
 import qualified Data.ByteString.Lazy as L
+import Data.IORef
 import Data.Maybe
 import Network.TLS
 import Network.TLS.ECH.Config
@@ -16,6 +20,7 @@ import Test.Hspec
 import Test.Hspec.QuickCheck
 import Test.QuickCheck
 
+import API
 import Arbitrary
 import Run
 import Session
@@ -35,6 +40,15 @@ spec = do
     describe "ECH greasing" $ do
         prop "sends greasing ECH" handshake13_greasing
         prop "sends greasing ECH HRR" handshake13_greasing_hrr
+        prop "can handshake without ECHConfig" $ greasing [X25519] FullHandshake
+        prop "can handshake without ECHConfig HRR" $
+            greasing [P256, X25519] HelloRetryRequest
+        prop "can handshake without ECHConfig PSK" greasing_psk
+        prop "can handshake without ECHConfig TLS 1.2" greasing_tls12
+    describe "ECH privacy" $ do
+        prop "sends no ClientHello if HPKE fails" hpke_failure
+        prop "sends no TLS 1.3 ticket in the clear" private_ticket
+        prop "offers no TLS 1.2 session" private_tls12_session
     describe "ECHConfigList decoding" $ do
         it "decodes a list" $
             length <$> decodeECHConfigList echConfListRaw `shouldBe` Just 1
@@ -428,6 +442,127 @@ handshake13_greasing_hrr (CSP13 (cli, srv)) = do
             | ClientHello CH{..} <- clientMessages
             ]
     eeMessagesHaveExt `shouldBe` [True, True]
+
+-- GREASE: 'clientUseECH' without 'sharedECHConfigList'.
+greasingParams :: [Group] -> CSP13 -> (ClientParams, ServerParams)
+greasingParams groups (CSP13 (cli, srv)) =
+    ( cli{clientSupported = supported groups, clientUseECH = True}
+    , srv{serverSupported = (supported [X25519]){supportedGroupsTLS13 = [[X25519]]}}
+    )
+
+supported :: [Group] -> Supported
+supported groups =
+    defaultSupported
+        { supportedCiphers = [cipher13_AES_128_GCM_SHA256]
+        , supportedGroups = groups
+        }
+
+greasing :: [Group] -> HandshakeMode13 -> CSP13 -> IO ()
+greasing groups mode csp = runTLSSimple13 (greasingParams groups csp) mode
+
+greasing_psk :: CSP13 -> IO ()
+greasing_psk csp = do
+    (params, session) <- establish runTLSSimple13 $ greasingParams [X25519] csp
+    runTLSSimple13 (setPairParamsSessionResuming session params) PreSharedKey
+
+greasing_tls12 :: CSP13 -> IO ()
+greasing_tls12 csp = runTLSPredicate (cli', srv') isTLS12
+  where
+    (cli, srv) = greasingParams [X25519] csp
+    ciphers = [cipher13_AES_128_GCM_SHA256, cipher_ECDHE_RSA_WITH_AES_128_GCM_SHA256]
+    cli' = cli{clientSupported = (clientSupported cli){supportedCiphers = ciphers}}
+    srv' =
+        srv
+            { serverSupported =
+                (serverSupported srv)
+                    { supportedCiphers = ciphers
+                    , supportedVersions = [TLS12]
+                    }
+            }
+    isTLS12 = maybe False ((== TLS12) . infoVersion)
+
+--------------------------------------------------------------
+
+echParams :: CSP13 -> (ClientParams, ServerParams)
+echParams (CSP13 (cli, srv)) =
+    setParams
+        ( cli{clientSupported = supported [X25519]}
+        , srv{serverSupported = (supported [X25519]){supportedGroupsTLS13 = [[X25519]]}}
+        )
+
+-- A session with a ticket, and the parameters it was made with.
+establish
+    :: ((ClientParams, ServerParams) -> HandshakeMode13 -> IO ())
+    -> (ClientParams, ServerParams)
+    -> IO ((ClientParams, ServerParams), (SessionID, SessionData))
+establish run params0 = do
+    sessionRefs <- twoSessionRefs
+    let managers = (fst (twoSessionManagers sessionRefs), oneSessionTicket)
+        params = setPairParamsSessionManagers managers params0
+    run params FullHandshake
+    msession <- readClientSessionRef sessionRefs
+    expectJust "session param should be Just" msession
+    return (params, fromJust msession)
+
+-- | Running a handshake and an exchange, and returning what the client sent.
+captureClient
+    :: (ClientParams, ServerParams) -> (Context -> IO ()) -> IO ByteString
+captureClient params client = do
+    ref <- newIORef []
+    let wrap b = b{backendSend = \bs -> modifyIORef' ref (bs :) >> backendSend b bs}
+    withPairContextWith (wrap, id) params $ \(cCtx, sCtx) ->
+        withAsync (handshake sCtx >> recvData sCtx >>= sendData sCtx . L.fromStrict) $ \_ ->
+            client cCtx
+    B.concat . reverse <$> readIORef ref
+
+exchange :: Context -> IO ()
+exchange ctx = do
+    handshake ctx
+    sendData ctx "x"
+    recvDataAssert ctx "x"
+    accepted <- fmap infoIsECHAccepted <$> contextGetInformation ctx
+    accepted `shouldBe` Just True
+
+hpke_failure :: CSP13 -> IO ()
+hpke_failure csp = do
+    sent <- captureClient (cli', srv) (\ctx -> handshake ctx `shouldThrow` anyTLS)
+    -- Only an alert: 21 is its content type.
+    B.take 1 sent `shouldSatisfy` (`elem` ["", B.singleton 21])
+    sent `shouldNotSatisfy` (C8.pack name `B.isInfixOf`)
+  where
+    (cli, srv) = echParams csp
+    name = "private.example"
+    cli' =
+        cli
+            { clientServerIdentification = (name, "")
+            , clientShared = (clientShared cli){sharedECHConfigList = badConfList}
+            }
+    -- X25519 refuses this public key.
+    badConfList =
+        fromJust $
+            decodeECHConfigList $
+                B.take 11 echConfListRaw <> B.replicate 32 0 <> B.drop 43 echConfListRaw
+    anyTLS :: Selector TLSException
+    anyTLS = const True
+
+private_ticket :: CSP13 -> IO ()
+private_ticket csp = do
+    (params, session@(ticket, _)) <- establish runTLSSimple13ECH $ echParams csp
+    sent <-
+        captureClient (setPairParamsSessionResuming session params) $ \ctx -> do
+            exchange ctx
+            mode <- (>>= infoTLS13HandshakeMode) <$> contextGetInformation ctx
+            mode `shouldBe` Just PreSharedKey
+    sent `shouldNotSatisfy` (ticket `B.isInfixOf`)
+
+private_tls12_session :: CSP13 -> IO ()
+private_tls12_session csp = do
+    (params, (ticket, sdata0)) <- establish runTLSSimple13ECH $ echParams csp
+    let sdata = sdata0{sessionVersion = TLS12, sessionGroup = Nothing}
+        sid = B.take 32 ticket
+    forM_ [(ticket, [ticket, toSessionID ticket]), (sid, [sid])] $ \(ident, secrets) -> do
+        sent <- captureClient (setPairParamsSessionResuming (ident, sdata) params) exchange
+        forM_ secrets $ \secret -> sent `shouldNotSatisfy` (secret `B.isInfixOf`)
 
 expectJust :: String -> Maybe a -> Expectation
 expectJust tag mx = case mx of

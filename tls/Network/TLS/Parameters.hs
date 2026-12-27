@@ -202,7 +202,8 @@ data ClientParams = ClientParams
     -- @since 2.7.1
     , clientUseECH :: Bool
     -- ^ Enabling Encrypted Client Hello.
-    -- If 'sharedECHConfigList' is null, a greasing ECH extension is sent.
+    -- If 'sharedECHConfigList' is null, a greasing ECH extension is sent
+    -- and the handshake goes on as usual.
     -- Otherwise, a valid ECH is sent.
     -- If the server rejects ECH in Server Hello,
     -- the client sends an alert after negotiation.
