@@ -1,5 +1,10 @@
 # Change log for "tls"
 
+## Version 2.7.3
+
+* Fix leaks and GREASE in the ECH client.
+  [#715](https://github.com/haskell-tls/hs-tls/pull/715)
+
 ## Version 2.7.2
 
 * tls-server: close gracefully and bound a request.
