@@ -82,6 +82,8 @@ sendClientHello cparams ctx grps mparams pskinfo = do
                 [] -> Session Nothing
                 (sidOrTkt, sdata) : _
                     | sessionVersion sdata >= TLS13 -> Session Nothing
+                    -- RFC 9849 Section 6.1: no TLS 1.2 session with ECH.
+                    | clientOffersECH cparams -> Session Nothing
                     | ems == RequireEMS && noSessionEMS -> Session Nothing
                     | isTicket sidOrTkt -> Session $ Just $ toSessionID sidOrTkt
                     | otherwise -> Session (Just sidOrTkt)
@@ -129,41 +131,21 @@ sendClientHello' cparams ctx Groups{..} crand (pskInfo, rtt0info, rtt0) = do
     extensions <- adjustPreSharedKeyExt extensions1 $ mkClientHello extensions1
     let ch0 = mkClientHello extensions
     updateTranscriptHashI ctx "ClientHelloI" $ encodeHandshake $ ClientHello ch0
-    let nhpks = supportedHPKE $ clientSupported cparams
-        echcnfs = sharedECHConfigList $ clientShared cparams
-        mEchParams = lookupECHConfigList nhpks echcnfs
     ch <-
-        if clientUseECH cparams
-            then case mEchParams of
-                Nothing -> do
-                    if hrr
-                        then do
-                            (chI, _) <- fromJust <$> usingHState ctx getClientHello
-                            let ch0' = ch0{chExtensions = take 1 (chExtensions chI) ++ drop 1 (chExtensions ch0)}
-                            -- [] will be overridden via
-                            -- encodeUpdateTranscriptHash12
-                            usingHState ctx $ setClientHello ch0' []
-                            return ch0'
-                        else do
-                            gEchExt <- greasingEchExt
-                            let ch0' = ch0{chExtensions = gEchExt : drop 1 (chExtensions ch0)}
-                            -- [] will be overridden via
-                            -- encodeUpdateTranscriptHash12
-                            usingHState ctx $ setClientHello ch0' []
-                            return ch0'
-                Just echParams -> do
-                    let encoded = encodeHandshake $ ClientHello ch0
-                    usingHState ctx $ setClientHello ch0 [encoded]
-                    mcrandO <- usingHState ctx getOuterClientRandom
-                    crandO <- case mcrandO of
-                        Nothing -> clientRandom ctx
-                        Just x -> return x
-                    usingHState ctx $ do
-                        setClientRandom crandO
-                        setOuterClientRandom $ Just crandO
-                    mpskExt <- randomPreSharedKeyExt
-                    createEncryptedClientHello ctx ch0 echParams crandO mpskExt
-            else do
+        case mEchParams of
+            Just echParams -> do
+                let encoded = encodeHandshake $ ClientHello ch0
+                usingHState ctx $ setClientHello ch0 [encoded]
+                mcrandO <- usingHState ctx getOuterClientRandom
+                crandO <- case mcrandO of
+                    Nothing -> clientRandom ctx
+                    Just x -> return x
+                usingHState ctx $ do
+                    setClientRandom crandO
+                    setOuterClientRandom $ Just crandO
+                mpskExt <- randomPreSharedKeyExt
+                createEncryptedClientHello ctx ch0 echParams crandO mpskExt
+            Nothing -> do
                 -- [] will be overridden via
                 -- encodeUpdateTranscriptHash12
                 usingHState ctx $ setClientHello ch0 []
@@ -185,6 +167,12 @@ sendClientHello' cparams ctx Groups{..} crand (pskInfo, rtt0info, rtt0) = do
     highestVer = maximum $ supportedVersions $ ctxSupported ctx
     tls13 = highestVer >= TLS13
     ems = supportedExtendedMainSecret $ ctxSupported ctx
+    mEchParams
+        | clientUseECH cparams =
+            lookupECHConfigList
+                (supportedHPKE $ clientSupported cparams)
+                (sharedECHConfigList $ clientShared cparams)
+        | otherwise = Nothing
 
     -- List of extensions to send in ClientHello, ordered such that we never
     -- terminate with a zero-length extension.  Some buggy implementations
@@ -270,8 +258,12 @@ sendClientHello' cparams ctx Groups{..} crand (pskInfo, rtt0info, rtt0) = do
 
     sessionTicketExt =
         case clientSessions cparams of
-            (sidOrTkt, _) : _
-                | isTicket sidOrTkt -> return $ Just $ toExtensionRaw $ SessionTicket sidOrTkt
+            -- A TLS 1.3 ticket goes only in pre_shared_key, which ECH encrypts.
+            (sidOrTkt, sdata) : _
+                | isTicket sidOrTkt
+                , sessionVersion sdata < TLS13
+                , not (clientOffersECH cparams) ->
+                    return $ Just $ toExtensionRaw $ SessionTicket sidOrTkt
             _
                 | clientWantTicket cparams -> return $ Just $ toExtensionRaw $ SessionTicket ""
                 | otherwise -> return $ Nothing
@@ -281,13 +273,10 @@ sendClientHello' cparams ctx Groups{..} crand (pskInfo, rtt0info, rtt0) = do
         | otherwise = return Nothing
 
     versionExt
-        | clientUseECH cparams = do
-            let vers = supportedVersions $ ctxSupported ctx
-            if TLS13 `elem` vers
-                then
-                    return $ Just $ toExtensionRaw $ SupportedVersionsClientHello [TLS13]
-                else
-                    throwCore $ Error_Misc "TLS 1.3 must be specified for Encrypted Client Hello"
+        | clientUseECH cparams && TLS13 `notElem` supportedVersions (ctxSupported ctx) =
+            throwCore $ Error_Misc "TLS 1.3 must be specified for Encrypted Client Hello"
+        | clientOffersECH cparams =
+            return $ Just $ toExtensionRaw $ SupportedVersionsClientHello [TLS13]
         | tls13 = do
             let vers = filter (>= TLS12) $ supportedVersions $ ctxSupported ctx
             return $ Just $ toExtensionRaw $ SupportedVersionsClientHello vers
@@ -331,10 +320,22 @@ sendClientHello' cparams ctx Groups{..} crand (pskInfo, rtt0info, rtt0) = do
                 return $ Just $ toExtensionRaw $ SecureRenegotiation cvd ""
             else return Nothing
 
-    -- ECHClientHelloInner should be replaced if ECHConfigList is not available.
+    -- GREASE is chosen here, so that the PSK binders cover it.  It is
+    -- repeated after HelloRetryRequest.
     echExt
-        | clientUseECH cparams = return $ Just $ toExtensionRaw ECHClientHelloInner
+        | isJust mEchParams = return $ Just $ toExtensionRaw ECHClientHelloInner
+        | clientUseECH cparams = do
+            retried <- usingState_ ctx getTLS13HRR
+            mch <- usingHState ctx getClientHello
+            case mch of
+                Just (CH{chExtensions = exts}, _)
+                    | retried
+                    , Just ext <- find isECH exts ->
+                        return $ Just ext
+                _ -> Just <$> greasingEchExt
         | otherwise = return Nothing
+      where
+        isECH (ExtensionRaw eid _) = eid == EID_EncryptedClientHello
 
     preSharedKeyExt
         | null pskInfo = return Nothing
@@ -507,7 +508,8 @@ createEncryptedClientHello ctx ch0@CH{..} echParams@(kdfid, aeadid, conf) crO mp
     return chO
   where
     hpkeHandler :: HPKEError -> IO ClientHello
-    hpkeHandler _ = return ch0
+    -- Never send the inner ClientHello as is: it has the real server name.
+    hpkeHandler e = throwCore $ Error_Misc $ "Encrypted Client Hello: " ++ show e
 
 dupCompExts
     :: HostName

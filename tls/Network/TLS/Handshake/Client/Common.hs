@@ -11,6 +11,7 @@ module Network.TLS.Handshake.Client.Common (
     setALPN,
     contextSync,
     clientSessions,
+    clientOffersECH,
 ) where
 
 import qualified Control.Exception as E
@@ -390,3 +391,9 @@ clientSessions ClientParams{..} = filter sameSNI sessions
         | clientUseServerNameIndication && not (null host) = Just host
         | otherwise = Nothing
     sameSNI (_, sd) = sessionClientSNI sd == sni
+
+-- | Real ECH, which must be accepted.  Without 'sharedECHConfigList',
+--   'clientUseECH' only adds a GREASE extension (RFC 9849 Section 6.2.1).
+clientOffersECH :: ClientParams -> Bool
+clientOffersECH cparams =
+    clientUseECH cparams && not (null $ sharedECHConfigList $ clientShared cparams)

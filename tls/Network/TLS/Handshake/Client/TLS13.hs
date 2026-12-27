@@ -314,7 +314,7 @@ sendClientSecondFlight13 cparams ctx = do
     modifyTLS13State ctx $ \s -> s{tls13stSentCF = True}
     endEarlyData ctx $ tls13st0RTT st && not rtt0accepted
     echAccepted <- usingHState ctx getECHAccepted
-    when (clientUseECH cparams && not echAccepted) $
+    when (clientOffersECH cparams && not echAccepted) $
         throwCore $
             Error_Protocol "ECH is not accepted" EchRequired
 
