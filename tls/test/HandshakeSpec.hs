@@ -259,6 +259,9 @@ spec = do
         prop "can handshake with TLS 1.3 PSK" handshake13_psk
         it "does not resume a TLS 1.2 session with a TLS 1.3 PSK" $
             handshake13_psk_tls12_session
+        prop "refuses a duplicate extension" handshake_duplicate_extension
+        it "reads on after user_canceled in TLS 1.2" $ recv_user_canceled TLS12
+        it "reads on after user_canceled in TLS 1.3" $ recv_user_canceled TLS13
         prop "can handshake with TLS 1.3 PSK ticket" handshake13_psk_ticket
         prop
             "can handshake with a PSK of a group no longer supported"
@@ -2923,6 +2926,41 @@ handshake13_psk_tls12_session = do
     -- The key share is for the group of the earlier session, so no
     -- HelloRetryRequest, and the PSK is not used.
     runTLSSimple13 params2 FullHandshake
+
+-- RFC 9846 Section 4.3
+handshake_duplicate_extension :: CSP13 -> IO ()
+handshake_duplicate_extension (CSP13 (cparams, sparams)) =
+    withPairContext (cparams', sparams) $ \(cctx, sctx) ->
+        concurrently_
+            (handshake sctx `shouldThrow` duplicate)
+            (handshake cctx `shouldThrow` anyTLSException)
+  where
+    ext = ExtensionRaw (ExtensionID 0xfff0)
+    cparams' =
+        cparams
+            { clientShared =
+                (clientShared cparams){sharedHelloExtensions = [ext "a", ext "b"]}
+            }
+    duplicate (HandshakeFailed e@(Error_Packet_Parsing _)) =
+        errorToAlertDescription e == IllegalParameter
+    duplicate _ = False
+
+-- RFC 9846 Section 6.1: close_notify follows user_canceled.
+recv_user_canceled :: Version -> IO ()
+recv_user_canceled ver = do
+    params <-
+        generate $ if ver == TLS13 then arbitraryPairParams13 else arbitraryPairParams12
+    withPairContext params $ \(cctx, sctx) -> do
+        concurrently_ (handshake sctx) (handshake cctx)
+        let alert desc
+                | ver == TLS13 = sendPacket13 cctx $ Alert13 [(AlertLevel_Warning, desc)]
+                | otherwise = sendPacket12 cctx $ Alert [(AlertLevel_Warning, desc)]
+        concurrently_
+            (alert UserCanceled >> sendData cctx "x" >> alert CloseNotify)
+            $ do
+                recvData sctx `shouldReturn` "x"
+                recvData sctx `shouldReturn` ""
+                closeNotifyReceived sctx `shouldReturn` True
 
 pairParams13 :: [Group] -> CSP13 -> (ClientParams, ServerParams)
 pairParams13 groups (CSP13 (cparams, sparams)) =

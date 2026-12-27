@@ -509,13 +509,21 @@ putSession (Session (Just s)) = putOpaque8 s
 ------------------------------------------------------------
 
 getExtensions :: Int -> Get [ExtensionRaw]
-getExtensions 0 = return []
-getExtensions len = do
-    extty <- ExtensionID <$> getWord16
-    extdatalen <- getWord16
-    extdata <- getBytes $ fromIntegral extdatalen
-    extxs <- getExtensions (len - fromIntegral extdatalen - 4)
-    return $ ExtensionRaw extty extdata : extxs
+getExtensions len0 = do
+    exts <- go len0
+    -- Sorted, since there can be thousands.
+    let ids = sort [fromExtensionID i | ExtensionRaw i _ <- exts]
+    -- RFC 9846 Section 4.3 and RFC 5246 Section 7.4.1.4
+    when (or $ zipWith (==) ids $ drop 1 ids) $ fail "duplicate extension"
+    return exts
+  where
+    go 0 = return []
+    go len = do
+        extty <- ExtensionID <$> getWord16
+        extdatalen <- getWord16
+        extdata <- getBytes $ fromIntegral extdatalen
+        extxs <- go (len - fromIntegral extdatalen - 4)
+        return $ ExtensionRaw extty extdata : extxs
 
 putExtension :: ExtensionRaw -> Put
 putExtension (ExtensionRaw (ExtensionID ty) l) = putWord16 ty >> putOpaque16 l

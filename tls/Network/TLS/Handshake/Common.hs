@@ -123,6 +123,7 @@ errorToAlert (Error_Packet_unexpected _ _) = (AlertLevel_Fatal, UnexpectedMessag
 errorToAlert (Error_Packet_Parsing msg)
     | "invalid version" `isInfixOf` msg = (AlertLevel_Fatal, ProtocolVersion)
     | "request_update" `isInfixOf` msg = (AlertLevel_Fatal, IllegalParameter)
+    | "duplicate extension" `isInfixOf` msg = (AlertLevel_Fatal, IllegalParameter)
     | "cannot be decompressed" `isInfixOf` msg = (AlertLevel_Fatal, BadCertificate)
     | "error certificate parsing" `isInfixOf` msg =
         (AlertLevel_Fatal, BadCertificate)

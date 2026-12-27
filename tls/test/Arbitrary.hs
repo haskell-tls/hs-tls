@@ -116,17 +116,17 @@ instance Arbitrary Handshake13 where
                 <*> arbitrary
                 <*> (TicketNonce <$> genByteString 32) -- nonce
                 <*> (SessionIDorTicket_ <$> genByteString 32) -- session ID
-                <*> arbitrary
+                <*> arbitraryExtensions
             , pure EndOfEarlyData13
-            , EncryptedExtensions13 <$> arbitrary
+            , EncryptedExtensions13 <$> arbitraryExtensions
             , CertRequest13
                 <$> arbitraryCertReqContext
-                <*> arbitrary
+                <*> arbitraryExtensions
             , resize 2 (listOf arbitraryX509) >>= \certs ->
                 Certificate13
                     <$> arbitraryCertReqContext
                     <*> return (CertificateChain_ (CertificateChain certs))
-                    <*> replicateM (length certs) arbitrary
+                    <*> replicateM (length certs) arbitraryExtensions
             , CertVerify13
                 <$> ( DigitallySigned . unsafeHead
                         <$> arbitrary
@@ -150,7 +150,13 @@ someWords8 :: Int -> Gen [Word8]
 someWords8 = vector
 
 arbitraryHelloExtensions :: Version -> Gen [ExtensionRaw]
-arbitraryHelloExtensions _ver = arbitrary
+arbitraryHelloExtensions _ver = arbitraryExtensions
+
+-- Without duplicates, which are refused.
+arbitraryExtensions :: Gen [ExtensionRaw]
+arbitraryExtensions = nubBy sameID <$> arbitrary
+  where
+    sameID (ExtensionRaw x _) (ExtensionRaw y _) = x == y
 
 arbitraryCertReqContext :: Gen B.ByteString
 arbitraryCertReqContext = oneof [return B.empty, genByteString 32]
