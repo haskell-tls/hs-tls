@@ -6,6 +6,8 @@
   [#715](https://github.com/haskell-tls/hs-tls/pull/715)
 * Allow sharedHelloExtensions with ECH.
   [#716](https://github.com/haskell-tls/hs-tls/pull/716)
+* Fix resumption and tickets where the configuration differs.
+  [#717](https://github.com/haskell-tls/hs-tls/pull/717)
 
 ## Version 2.7.2
 
