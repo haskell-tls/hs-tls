@@ -47,6 +47,22 @@ executable ech-gen
     else
         buildable: False
 
+test-suite spec
+    type:               exitcode-stdio-1.0
+    main-is:            Spec.hs
+    build-tool-depends: hspec-discover:hspec-discover
+    hs-source-dirs:     test
+    other-modules:      ConfigSpec
+    default-language:   Haskell2010
+    ghc-options:        -Wall
+    build-depends:
+        base >=4.9 && <5,
+        QuickCheck,
+        bytestring,
+        directory,
+        ech-config,
+        hspec
+
 source-repository head
     type:     git
     location: https://github.com/haskell-tls/hs-tls
