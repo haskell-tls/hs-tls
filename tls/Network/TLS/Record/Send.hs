@@ -8,21 +8,16 @@ module Network.TLS.Record.Send (
 import Control.Concurrent.MVar
 import qualified Control.Exception as E
 import Control.Monad.State.Strict
-import qualified Data.ByteString as B
 
 import Network.TLS.Cipher
 import Network.TLS.Context.Internal
 import Network.TLS.Hooks
 import Network.TLS.Imports
-import Network.TLS.Packet
 import Network.TLS.Record
 import Network.TLS.Struct
 
 encodeRecordM :: Record Plaintext -> RecordM ByteString
-encodeRecordM record = do
-    erecord <- encryptRecord record
-    let (hdr, content) = recordToRaw erecord
-    return $ B.concat [encodeHeader hdr, content]
+encodeRecordM = encryptRecord
 
 ----------------------------------------------------------------
 

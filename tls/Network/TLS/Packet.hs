@@ -100,9 +100,6 @@ putBinaryVersion (Version ver) = putWord16 ver
 getHeaderType :: Get ProtocolType
 getHeaderType = ProtocolType <$> getWord8
 
-putHeaderType :: ProtocolType -> Put
-putHeaderType (ProtocolType pt) = putWord8 pt
-
 getHandshakeType :: Get HandshakeType
 getHandshakeType = HandshakeType <$> getWord8
 
@@ -112,7 +109,14 @@ decodeHeader =
     runGetErr "header" $ Header <$> getHeaderType <*> getBinaryVersion <*> getWord16
 
 encodeHeader :: Header -> ByteString
-encodeHeader (Header pt ver len) = runPut (putHeaderType pt >> putBinaryVersion ver >> putWord16 len)
+encodeHeader (Header (ProtocolType pt) (Version ver) len) =
+    B.pack
+        [ pt
+        , fromIntegral (ver `shiftR` 8)
+        , fromIntegral ver
+        , fromIntegral (len `shiftR` 8)
+        , fromIntegral len
+        ]
 
 -- FIXME check len <= 2^14
 
