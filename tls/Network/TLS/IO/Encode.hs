@@ -38,7 +38,7 @@ encodePacket12
 encodePacket12 ctx recordLayer pkt = do
     (ver, _) <- decideRecordVersion ctx
     let pt = packetType pkt
-        mkRecord bs = Record pt ver (fragmentPlaintext bs)
+        mkRecord bs = Record pt ver (Plaintext bs)
     mlen <- getPeerRecordLimit ctx
     records <- map mkRecord <$> packetToFragments12 ctx mlen pkt
     bs <- fmap mconcat <$> forEitherM records (recordEncode12 recordLayer ctx)
@@ -111,7 +111,7 @@ encodePacket13
     -> IO (Either TLSError bytes)
 encodePacket13 ctx recordLayer pkt = do
     let pt = contentType pkt
-        mkRecord bs = Record pt TLS12 (fragmentPlaintext bs)
+        mkRecord bs = Record pt TLS12 (Plaintext bs)
     mlen <- getPeerRecordLimit ctx
     records <- map mkRecord <$> packetToFragments13 ctx mlen pkt
     fmap mconcat <$> forEitherM records (recordEncode13 recordLayer ctx)

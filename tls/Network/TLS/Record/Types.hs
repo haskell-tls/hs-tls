@@ -1,5 +1,3 @@
-{-# LANGUAGE EmptyDataDecls #-}
-
 -- | The Record Protocol takes messages to be transmitted, fragments
 -- the data into manageable blocks.  applies a MAC, encrypts, and
 -- transmits the result.  Received data is decrypted, verified,
@@ -12,18 +10,9 @@ module Network.TLS.Record.Types (
     -- * TLS Records
     Record (..),
 
-    -- * TLS Record fragment and constructors
-    Fragment,
-    fragmentGetBytes,
-    fragmentPlaintext,
-    fragmentCiphertext,
-    Plaintext,
-    Ciphertext,
-
-    -- * manipulate record
-    onRecordFragment,
-    fragmentCipher,
-    fragmentUncipher,
+    -- * TLS Record contents
+    Plaintext (..),
+    Ciphertext (..),
 
     -- * serialize record
     rawToRecord,
@@ -34,54 +23,26 @@ module Network.TLS.Record.Types (
 import qualified Data.ByteString as B
 
 import Network.TLS.Imports
-import Network.TLS.Record.State
 import Network.TLS.Struct
 
 -- | Represent a TLS record.
-data Record a = Record ProtocolType Version (Fragment a) deriving (Show, Eq)
+data Record a = Record ProtocolType Version a deriving (Show, Eq)
 
-newtype Fragment a = Fragment {fragmentGetBytes :: ByteString}
-    deriving (Show, Eq)
+newtype Plaintext = Plaintext ByteString deriving (Show, Eq)
+newtype Ciphertext = Ciphertext {fromCiphertext :: ByteString} deriving (Show, Eq)
 
-data Plaintext
-data Ciphertext
+-- | turn a record to send into a header and the pieces of the ciphertext,
+-- not joined yet so that they are copied only once together with the header
+recordToRaw :: Record [Ciphertext] -> (Header, [ByteString])
+recordToRaw (Record pt ver cs) = (Header pt ver len, bss)
+  where
+    bss = map fromCiphertext cs
+    len = fromIntegral $ sum $ map B.length bss
 
-fragmentPlaintext :: ByteString -> Fragment Plaintext
-fragmentPlaintext bytes = Fragment bytes
-
-fragmentCiphertext :: ByteString -> Fragment Ciphertext
-fragmentCiphertext bytes = Fragment bytes
-
-onRecordFragment
-    :: Record a -> (Fragment a -> RecordM (Fragment b)) -> RecordM (Record b)
-onRecordFragment (Record pt ver frag) f = Record pt ver <$> f frag
-
-fragmentMap
-    :: (ByteString -> RecordM ByteString) -> Fragment a -> RecordM (Fragment b)
-fragmentMap f (Fragment b) = Fragment <$> f b
-
--- | turn a compressed record into a ciphertext record using the cipher function supplied
-fragmentCipher
-    :: (ByteString -> RecordM ByteString)
-    -> Fragment Plaintext
-    -> RecordM (Fragment Ciphertext)
-fragmentCipher f = fragmentMap f
-
--- | turn a ciphertext fragment into a plaintext fragment using the cipher function supplied
-fragmentUncipher
-    :: (ByteString -> RecordM ByteString)
-    -> Fragment Ciphertext
-    -> RecordM (Fragment Plaintext)
-fragmentUncipher f = fragmentMap f
-
--- | turn a record into an header and bytes
-recordToRaw :: Record a -> (Header, ByteString)
-recordToRaw (Record pt ver (Fragment bytes)) = (Header pt ver (fromIntegral $ B.length bytes), bytes)
-
--- | turn a header and a fragment into a record
-rawToRecord :: Header -> Fragment a -> Record a
-rawToRecord (Header pt ver _) fragment = Record pt ver fragment
+-- | turn a header and the bytes received into a record
+rawToRecord :: Header -> ByteString -> Record Ciphertext
+rawToRecord (Header pt ver _) = Record pt ver . Ciphertext
 
 -- | turn a record into a header
-recordToHeader :: Record a -> Header
-recordToHeader (Record pt ver (Fragment bytes)) = Header pt ver (fromIntegral $ B.length bytes)
+recordToHeader :: Record Plaintext -> Header
+recordToHeader (Record pt ver (Plaintext bytes)) = Header pt ver (fromIntegral $ B.length bytes)

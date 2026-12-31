@@ -39,7 +39,7 @@ getRecord ctx header content = do
     withLog ctx $ \logging -> loggingIORecv logging header content
     lim <- getMyPlainLimit ctx
     runRxRecordState ctx $ do
-        let erecord = rawToRecord header $ fragmentCiphertext content
+        let erecord = rawToRecord header content
         decryptRecord erecord lim
 
 ----------------------------------------------------------------

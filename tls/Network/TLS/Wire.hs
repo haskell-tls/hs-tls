@@ -196,4 +196,4 @@ encodeWord32 :: Word32 -> ByteString
 encodeWord32 = runPut . putWord32
 
 encodeWord64 :: Word64 -> ByteString
-encodeWord64 = runPut . putWord64be
+encodeWord64 w = B.pack [fromIntegral (w `shiftR` s) | s <- [56, 48 .. 0]]
