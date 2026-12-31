@@ -6,16 +6,12 @@
 module Network.TLS.Record (
     Record (..),
 
-    -- * Fragment manipulation types
-    Fragment,
-    fragmentGetBytes,
-    fragmentPlaintext,
-    fragmentCiphertext,
+    -- * Record contents
+    Plaintext (..),
+    Ciphertext (..),
     recordToRaw,
     rawToRecord,
     recordToHeader,
-    Plaintext,
-    Ciphertext,
 
     -- * Encrypt and decrypt from the record layer
     encryptRecord,

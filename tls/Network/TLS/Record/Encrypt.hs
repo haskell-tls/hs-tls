@@ -27,8 +27,8 @@ import Network.TLS.Wire
 -- when Tx Encrypted is set, we pass the data through encryptContent, otherwise
 -- we just return the compress payload directly as the ciphered one
 --
-encryptRecord :: Record Plaintext -> RecordM (Record Ciphertext)
-encryptRecord record@(Record ct ver fragment) = do
+encryptRecord :: Record Plaintext -> RecordM (Record [Ciphertext])
+encryptRecord record@(Record ct ver (Plaintext bytes)) = do
     st <- get
     case stCipher st of
         Nothing -> noEncryption
@@ -36,16 +36,16 @@ encryptRecord record@(Record ct ver fragment) = do
             recOpts <- getRecordOptions
             if recordTLS13 recOpts
                 then encryptContent13
-                else onRecordFragment record $ fragmentCipher (encryptContent False record)
+                else encryptContent False record
   where
-    noEncryption = onRecordFragment record $ fragmentCipher return
+    noEncryption = return $ Record ct ver [Ciphertext bytes]
     encryptContent13
         | ct == ProtocolType_ChangeCipherSpec = noEncryption
-        | otherwise = do
-            let bytes = fragmentGetBytes fragment
-                fragment' = fragmentPlaintext $ innerPlaintext ct bytes
-                record' = Record ProtocolType_AppData ver fragment'
-            onRecordFragment record' $ fragmentCipher (encryptContent True record')
+        | otherwise =
+            encryptContent True $
+                Record ProtocolType_AppData ver $
+                    Plaintext $
+                        innerPlaintext ct bytes
 
 innerPlaintext :: ProtocolType -> ByteString -> ByteString
 innerPlaintext (ProtocolType c) bytes = runPut $ do
@@ -53,11 +53,11 @@ innerPlaintext (ProtocolType c) bytes = runPut $ do
     putWord8 c -- non zero!
     -- fixme: zeros padding
 
-encryptContent :: Bool -> Record Plaintext -> ByteString -> RecordM ByteString
-encryptContent tls13 record content = do
+encryptContent :: Bool -> Record Plaintext -> RecordM (Record [Ciphertext])
+encryptContent tls13 record@(Record ct ver (Plaintext content)) = do
     cst <- getCryptState
     bulk <- getBulk
-    case cstKey cst of
+    Record ct ver . map Ciphertext <$> case cstKey cst of
         BulkStateBlock encryptF -> do
             digest <- makeDigest (recordToHeader record) content
             let content' = B.concat [content, digest]
@@ -65,13 +65,13 @@ encryptContent tls13 record content = do
         BulkStateStream encryptF -> do
             digest <- makeDigest (recordToHeader record) content
             let content' = B.concat [content, digest]
-            encryptStream encryptF content'
+            (: []) <$> encryptStream encryptF content'
         BulkStateAEAD encryptF ->
             encryptAead tls13 bulk encryptF content record
         BulkStateUninitialized ->
-            return content
+            return [content]
 
-encryptBlock :: BulkBlock -> ByteString -> Bulk -> RecordM ByteString
+encryptBlock :: BulkBlock -> ByteString -> Bulk -> RecordM [ByteString]
 encryptBlock encryptF content bulk = do
     cst <- getCryptState
     let blockSize = fromIntegral $ bulkBlockSize bulk
@@ -86,7 +86,7 @@ encryptBlock encryptF content bulk = do
 
     let (e, _iv') = encryptF (cstIV cst) $ B.concat [content, padding]
 
-    return $ B.concat [cstIV cst, e]
+    return [cstIV cst, e]
 
 encryptStream :: BulkStream -> ByteString -> RecordM ByteString
 encryptStream (BulkStream encryptF) content = do
@@ -101,7 +101,7 @@ encryptAead
     -> BulkAEAD
     -> ByteString
     -> Record Plaintext
-    -> RecordM ByteString
+    -> RecordM [ByteString]
 encryptAead tls13 bulk encryptF content record = do
     let authTagLen = bulkAuthTagLen bulk
         nonceExpLen = bulkExplicitIV bulk
@@ -122,8 +122,8 @@ encryptAead tls13 bulk encryptF content record = do
             | otherwise = B.concat [iv, encodedSeq]
         (e, AuthTag authtag) = encryptF nonce content ad
         econtent
-            | nonceExpLen == 0 = e `B.append` convert authtag
-            | otherwise = B.concat [encodedSeq, e, convert authtag]
+            | nonceExpLen == 0 = [e, convert authtag]
+            | otherwise = [encodedSeq, e, convert authtag]
     modify' incrRecordState
     return econtent
 

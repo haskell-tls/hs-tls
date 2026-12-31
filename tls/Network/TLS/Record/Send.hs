@@ -21,8 +21,8 @@ import Network.TLS.Struct
 encodeRecordM :: Record Plaintext -> RecordM ByteString
 encodeRecordM record = do
     erecord <- encryptRecord record
-    let (hdr, content) = recordToRaw erecord
-    return $ B.concat [encodeHeader hdr, content]
+    let (hdr, pieces) = recordToRaw erecord
+    return $ B.concat (encodeHeader hdr : pieces)
 
 ----------------------------------------------------------------
 

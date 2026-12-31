@@ -36,8 +36,8 @@ transparentEncodeRecord _ _ (Record ProtocolType_Alert _ _) =
     -- all alerts are silent and must be transported externally based on
     -- TLS exceptions raised by the library
     return $ Right []
-transparentEncodeRecord get ctx (Record _ _ frag) =
-    get ctx >>= \a -> return $ Right [(a, fragmentGetBytes frag)]
+transparentEncodeRecord get ctx (Record _ _ (Plaintext bs)) =
+    get ctx >>= \a -> return $ Right [(a, bs)]
 
 transparentSendBytes
     :: Eq ann
@@ -55,7 +55,7 @@ transparentRecvRecord
     -> Context
     -> IO (Either TLSError (Record Plaintext))
 transparentRecvRecord recv ctx =
-    fmap (Record ProtocolType_Handshake TLS12 . fragmentPlaintext) <$> recv ctx
+    fmap (Record ProtocolType_Handshake TLS12 . Plaintext) <$> recv ctx
 
 compress :: Eq ann => [(ann, val)] -> [(ann, [val])]
 compress [] = []

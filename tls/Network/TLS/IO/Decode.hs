@@ -26,10 +26,10 @@ import Network.TLS.Util
 import Network.TLS.Wire
 
 decodePacket12 :: Context -> Record Plaintext -> IO (Either TLSError Packet)
-decodePacket12 _ (Record ProtocolType_AppData _ fragment) = return $ Right $ AppData $ fragmentGetBytes fragment
-decodePacket12 _ (Record ProtocolType_Alert _ fragment) = return (Alert `fmapEither` decodeAlerts (fragmentGetBytes fragment))
-decodePacket12 ctx (Record ProtocolType_ChangeCipherSpec _ fragment) =
-    case checkChangeCipherSpec fragment of
+decodePacket12 _ (Record ProtocolType_AppData _ (Plaintext bytes)) = return $ Right $ AppData bytes
+decodePacket12 _ (Record ProtocolType_Alert _ (Plaintext bytes)) = return (Alert `fmapEither` decodeAlerts bytes)
+decodePacket12 ctx (Record ProtocolType_ChangeCipherSpec _ (Plaintext bytes)) =
+    case checkChangeCipherSpec bytes of
         Left err -> return $ Left err
         Right _ -> do
             -- ChangeCipherSpec comes between complete handshake messages
@@ -50,9 +50,9 @@ decodePacket12 ctx (Record ProtocolType_ChangeCipherSpec _ fragment) =
                             Error_Packet_unexpected "ChangeCipherSpec" " expected: handshake"
 -- RFC 9846 Section 5.1: handshake records are never empty.  The check
 -- also keeps an empty one from ending the input of a partial message.
-decodePacket12 _ (Record ProtocolType_Handshake _ fragment)
-    | BS.null (fragmentGetBytes fragment) = return $ Left emptyHandshake
-decodePacket12 ctx (Record ProtocolType_Handshake ver fragment) = do
+decodePacket12 _ (Record ProtocolType_Handshake _ (Plaintext bytes))
+    | BS.null bytes = return $ Left emptyHandshake
+decodePacket12 ctx (Record ProtocolType_Handshake ver (Plaintext bytes)) = do
     mhs <- getHState ctx
     let keyxchg = mhs >>= hstPendingCipher >>= Just . cipherKeyExchange
     usingState ctx $ do
@@ -76,7 +76,7 @@ decodePacket12 ctx (Record ProtocolType_Handshake ver fragment) = do
         (mCont, wirebytes) <- gets stHandshakeRecordCont12
         modify' (\st -> st{stHandshakeRecordCont12 = (Nothing, [])})
         (hss, bss) <-
-            unzip <$> parseMany decode mCont wirebytes (fragmentGetBytes fragment)
+            unzip <$> parseMany decode mCont wirebytes bytes
         return $ Handshake hss bss
   where
     parseMany decode mCont wirebytes bs =
@@ -105,18 +105,18 @@ emptyHandshake = Error_Protocol "empty handshake record" UnexpectedMessage
 ----------------------------------------------------------------
 
 decodePacket13 :: Context -> Record Plaintext -> IO (Either TLSError Packet13)
-decodePacket13 _ (Record ProtocolType_ChangeCipherSpec _ fragment) =
-    case checkChangeCipherSpec fragment of
+decodePacket13 _ (Record ProtocolType_ChangeCipherSpec _ (Plaintext bytes)) =
+    case checkChangeCipherSpec bytes of
         Left err -> return $ Left err
         Right _ -> return $ Right ChangeCipherSpec13
-decodePacket13 _ (Record ProtocolType_AppData _ fragment) = return $ Right $ AppData13 $ fragmentGetBytes fragment
-decodePacket13 _ (Record ProtocolType_Alert _ fragment) = return (Alert13 `fmapEither` decodeAlerts (fragmentGetBytes fragment))
-decodePacket13 _ (Record ProtocolType_Handshake _ fragment)
-    | BS.null (fragmentGetBytes fragment) = return $ Left emptyHandshake
-decodePacket13 ctx (Record ProtocolType_Handshake _ fragment) = usingState ctx $ do
+decodePacket13 _ (Record ProtocolType_AppData _ (Plaintext bytes)) = return $ Right $ AppData13 bytes
+decodePacket13 _ (Record ProtocolType_Alert _ (Plaintext bytes)) = return (Alert13 `fmapEither` decodeAlerts bytes)
+decodePacket13 _ (Record ProtocolType_Handshake _ (Plaintext bytes))
+    | BS.null bytes = return $ Left emptyHandshake
+decodePacket13 ctx (Record ProtocolType_Handshake _ (Plaintext bytes)) = usingState ctx $ do
     (mCont, wirebytes) <- gets stHandshakeRecordCont13
     modify' (\st -> st{stHandshakeRecordCont13 = (Nothing, [])})
-    (hss, bss) <- unzip <$> parseMany mCont wirebytes (fragmentGetBytes fragment)
+    (hss, bss) <- unzip <$> parseMany mCont wirebytes bytes
     return $ Handshake13 hss bss
   where
     parseMany mCont wirebytes bs =
@@ -147,9 +147,9 @@ unknownProtocolType ty = Error_Packet_unexpected (show ty) " expected: TLS recor
 -- | A ChangeCipherSpec is the single byte 1.  RFC 8446 Section 5 answers any
 -- other value with unexpected_message, and TLS 1.2, which does not say,
 -- is answered the same way: a record of two of them included.
-checkChangeCipherSpec :: Fragment a -> Either TLSError ()
-checkChangeCipherSpec fragment =
-    case decodeChangeCipherSpec $ fragmentGetBytes fragment of
+checkChangeCipherSpec :: ByteString -> Either TLSError ()
+checkChangeCipherSpec bytes =
+    case decodeChangeCipherSpec bytes of
         Left _ ->
             Left $
                 Error_Packet_unexpected "ChangeCipherSpec" " expected: the single byte 1"

@@ -23,7 +23,7 @@ import Network.TLS.Util
 import Network.TLS.Wire
 
 decryptRecord :: Record Ciphertext -> Int -> RecordM (Record Plaintext)
-decryptRecord record@(Record ct ver fragment) lim = do
+decryptRecord record@(Record ct ver (Ciphertext bytes)) lim = do
     st <- get
     case stCipher st of
         Nothing -> noDecryption
@@ -31,17 +31,17 @@ decryptRecord record@(Record ct ver fragment) lim = do
             recOpts <- getRecordOptions
             let mver = recordVersion recOpts
             if recordTLS13 recOpts
-                then decryptData13 mver (fragmentGetBytes fragment) st
-                else onRecordFragment record $ fragmentUncipher $ \e ->
-                    decryptData mver record e st lim
+                then decryptData13 mver st
+                else plaintext <$> decryptData mver record st lim
   where
-    noDecryption = onRecordFragment record $ fragmentUncipher $ checkPlainLimit lim
-    decryptData13 mver e st = case ct of
+    plaintext = Record ct ver . Plaintext
+    noDecryption = plaintext <$> checkPlainLimit lim bytes
+    decryptData13 mver st = case ct of
         ProtocolType_AppData -> do
-            inner <- decryptData mver record e st (lim + 1)
+            inner <- decryptData mver record st (lim + 1)
             case unInnerPlaintext inner of
                 Left message -> throwError $ Error_Protocol message UnexpectedMessage
-                Right (ct', d) -> return $ Record ct' ver $ fragmentPlaintext d
+                Right (ct', d) -> return $ Record ct' ver $ Plaintext d
         ProtocolType_ChangeCipherSpec -> noDecryption
         -- A peer that fails before it has keys answers in clear, but after
         -- the handshake an alert in clear can only be forged (RFC 8446
@@ -115,11 +115,10 @@ checkPlainLimit lim plain
 decryptData
     :: Version
     -> Record Ciphertext
-    -> ByteString
     -> RecordState
     -> Int
     -> RecordM ByteString
-decryptData ver record econtent tst lim =
+decryptData ver record@(Record typ v (Ciphertext econtent)) tst lim =
     decryptOf (cstKey cst) >>= checkPlainLimit lim
   where
     cipher = fromJust $ stCipher tst
@@ -210,7 +209,6 @@ decryptData ver record econtent tst lim =
         let encodedSeq = encodeWord64 $ msSequence $ stMacState tst
             iv = cstIV (stCryptState tst)
             ivlen = B.length iv
-            Header typ v _ = recordToHeader record
             hdrLen = if ver >= TLS13 then econtentLen else cipherLen
             hdr = Header typ v $ fromIntegral hdrLen
             ad

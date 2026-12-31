@@ -103,11 +103,11 @@ recvPacket12 ctx@Context{ctxRecordLayer = recordLayer} = loop 0
             Left err -> do
                 logPacket ctx $ show err
                 return $ Left err
-            Right record@(Record _ _ fragment)
+            Right record@(Record _ _ (Plaintext bytes))
                 -- the ChangeCipherSpec after a HelloRetryRequest is skipped,
                 -- but checked like any other
                 | hrr && isCCS record ->
-                    case checkChangeCipherSpec fragment of
+                    case checkChangeCipherSpec bytes of
                         Left err -> do
                             logPacket ctx $ show err
                             return $ Left err
