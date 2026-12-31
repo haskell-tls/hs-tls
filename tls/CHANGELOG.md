@@ -1,6 +1,6 @@
 # Change log for "tls"
 
-## Unreleased
+## Version 2.7.4
 
 * Copy the ciphertext of a record once, keeping encryptRecord symmetric.
   [#721](https://github.com/haskell-tls/hs-tls/pull/721)
