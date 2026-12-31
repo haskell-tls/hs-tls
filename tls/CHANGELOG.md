@@ -1,5 +1,10 @@
 # Change log for "tls"
 
+## Unreleased
+
+* Copy the ciphertext of a record once, keeping encryptRecord symmetric.
+  [#721](https://github.com/haskell-tls/hs-tls/pull/721)
+
 ## Version 2.7.3
 
 * Fix leaks and GREASE in the ECH client.
