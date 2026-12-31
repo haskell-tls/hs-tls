@@ -48,10 +48,8 @@ encryptRecord record@(Record ct ver (Plaintext bytes)) = do
                         innerPlaintext ct bytes
 
 innerPlaintext :: ProtocolType -> ByteString -> ByteString
-innerPlaintext (ProtocolType c) bytes = runPut $ do
-    putBytes bytes
-    putWord8 c -- non zero!
-    -- fixme: zeros padding
+innerPlaintext (ProtocolType c) bytes = B.snoc bytes c -- non zero!
+-- fixme: zeros padding
 
 encryptContent :: Bool -> Record Plaintext -> RecordM (Record [Ciphertext])
 encryptContent tls13 record@(Record ct ver (Plaintext content)) = do
